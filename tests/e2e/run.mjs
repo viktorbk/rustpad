@@ -571,7 +571,7 @@ async function main() {
         await input.type('first');
         check('typing marks the tab as changed', (await until(async () => (await tabs()).tabs[0].modified)) === true);
         check('the browser tab title names the document, with a star while it has changes',
-            (await until(async () => (await pageTitle()) === '*new 1 - Editor')) === true, await pageTitle());
+            (await until(async () => (await pageTitle()) === '*new 1 - RustPad++')) === true, await pageTitle());
 
         await clickOn(`tool:${CMD.IDM_FILE_NEW}`);
         check('the New toolbar button opens "new 2" and shows it',
@@ -949,7 +949,7 @@ async function main() {
         check('the status bar shows the file\'s line endings and encoding',
             Boolean(openedStatus) && openedStatus[4] === 'UTF-8', JSON.stringify(await statusBar()));
         check('the browser tab title shows the file name',
-            (await until(async () => (await pageTitle()) === 'notes.txt - Editor')) === true, await pageTitle());
+            (await until(async () => (await pageTitle()) === 'notes.txt - RustPad++')) === true, await pageTitle());
         check('with an unchanged file, Save and Rename are greyed out and Reload is available',
             same(await enabled('IDM_FILE_SAVE', 'IDM_FILE_RENAME', 'IDM_FILE_RELOAD'), [false, false, true]));
 

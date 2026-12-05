@@ -14,6 +14,13 @@ use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 
+/// The app's name, as shown in the page title, the ? menu and the About dialog.
+pub const APP_NAME: &str = "RustPad++";
+
+fn app_name() -> String {
+    APP_NAME.to_owned()
+}
+
 #[cxx::bridge(namespace = "editor_core")]
 mod ffi {
     /// Line-ending convention of the document.
@@ -131,6 +138,9 @@ mod ffi {
     }
 
     extern "Rust" {
+        /// The app's name, as shown in the page title and the About dialog.
+        fn app_name() -> String;
+
         /// Builds the status bar texts the way Notepad++ shows them.
         /// `selections` holds every selection range, in any order.
         fn status_bar_texts(status: &EditorStatus, selections: &[SelectionRange]) -> StatusBarTexts;

@@ -41,7 +41,6 @@
 
 namespace {
 
-const char *const kAppName = "Editor";
 const char *const kEditorFont = "DejaVu Sans Mono"; // bundled with Qt for WebAssembly
 constexpr int kEditorFontSize = 11;
 constexpr int kTabWidth = 4;
@@ -85,6 +84,13 @@ int defaultEolMode()
     const editor_core::EolMode mode =
             editor_core::default_eol_mode(rust::Str(platform.constData(), static_cast<std::size_t>(platform.size())));
     return mode == editor_core::EolMode::Windows ? SC_EOL_CRLF : SC_EOL_LF;
+}
+
+// The app's name; the Rust core holds it, next to the menu texts that use it.
+QString appName()
+{
+    const rust::String name = editor_core::app_name();
+    return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
 
 void fillWith(QWidget *widget, const QColor &colour)
@@ -428,7 +434,7 @@ void MainWindow::refreshCommandStates()
     m_commands->setChecked(cmd::IDM_VIEW_INDENT_GUIDE, m_editor->send(SCI_GETINDENTATIONGUIDES) != SC_IV_NONE);
 }
 
-// "new 1 - Editor", with a leading star while the document has unsaved changes.
+// "new 1 - RustPad++", with a leading star while the document has unsaved changes.
 void MainWindow::refreshTitle()
 {
     const int current = m_documents->currentId();
@@ -436,7 +442,7 @@ void MainWindow::refreshTitle()
         return;
     const QString title = QStringLiteral("%1%2 - %3")
             .arg(m_documents->isModified(current) ? QStringLiteral("*") : QString(),
-                 m_documents->title(current), QLatin1String(kAppName));
+                 m_documents->title(current), appName());
     if (title == windowTitle())
         return;
     setWindowTitle(title);
@@ -487,13 +493,14 @@ void MainWindow::paste()
 
 void MainWindow::showAbout()
 {
-    showNotice(tr("About"),
-               tr("%1 (working title)\n\n"
+    showNotice(tr("About %1").arg(appName()),
+               tr("%1\n\n"
                   "A text editor for the browser in the style of Notepad++. It is an independent project and not "
                   "part of Notepad++.\n\n"
-                  "Built with Qt, Scintilla and Lexilla. The menu structure and the icons come from Notepad++.\n"
+                  "Built with Qt, Scintilla and Lexilla, with its logic in Rust, and compiled to WebAssembly. "
+                  "The menu structure and the icons come from Notepad++.\n"
                   "Licensed under the GNU General Public License, version 3.")
-                       .arg(QLatin1String(kAppName)));
+                       .arg(appName()));
 }
 
 // A message with an OK button. It is opened without blocking: Qt for

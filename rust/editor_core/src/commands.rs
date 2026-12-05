@@ -41,7 +41,8 @@ const HIDDEN: &[u32] = &[
     id::IDM_CONFUPDATERPROXY,
 ];
 
-const LABELS: &[(u32, &str)] = &[(id::IDM_ABOUT, "About...")];
+/// Notepad++ names itself here ("About Notepad++"); so does this app.
+const LABELS: &[(u32, &str)] = &[(id::IDM_ABOUT, "About RustPad++")];
 
 /// The browser keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for
 /// its own windows and tabs, so these commands get keys a page can receive.
@@ -211,7 +212,7 @@ mod tests {
     fn notepad_plus_plus_site_and_updater_commands_are_hidden() {
         let entries = menu_entries();
         assert!(HIDDEN.iter().all(|hidden| entries.iter().all(|entry| entry.id != *hidden)));
-        assert_eq!(command(id::IDM_ABOUT).label, "About...");
+        assert_eq!(command(id::IDM_ABOUT).label, format!("About {}", crate::APP_NAME));
     }
 
     #[test]

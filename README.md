@@ -1,4 +1,4 @@
-# Editor (working title)
+# RustPad++
 
 A Notepad++-style text editor that runs in the browser as WebAssembly.
 

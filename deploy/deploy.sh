@@ -24,7 +24,15 @@ fi
 echo "==> stage $STAGE"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-cp "$BUILD/editor.html" "$STAGE/index.html"
+# Qt names its loading page after the build target ("editor"); the published
+# page carries the app's name.
+sed -e 's#<title>editor</title>#<title>RustPad++</title>#' \
+    -e 's#<strong>Qt for WebAssembly: editor</strong>#<strong>RustPad++</strong>#' \
+    "$BUILD/editor.html" > "$STAGE/index.html"
+if [ "$(grep -c 'RustPad++' "$STAGE/index.html")" != 2 ]; then
+  echo "Qt's page template has changed; adjust the two replacements in $0" >&2
+  exit 1
+fi
 cp "$BUILD/editor.js" "$BUILD/editor.wasm" "$BUILD/qtloader.js" "$BUILD/qtlogo.svg" "$STAGE/"
 # Caddy hands out the compressed copies (file_server "precompressed"), so the
 # 19 MB of WebAssembly reach the browser as about 5 MB.
