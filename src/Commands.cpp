@@ -3,6 +3,7 @@
 #include "editor_core/src/lib.rs.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QBitmap>
 #include <QIcon>
 #include <QKeySequence>
@@ -114,6 +115,15 @@ void Commands::setCheckable(int id)
 {
     if (QAction *action = m_actions.value(id))
         action->setCheckable(true);
+}
+
+void Commands::setExclusive(const QList<int> &ids)
+{
+    auto *group = new QActionGroup(this);
+    for (int id : ids) {
+        if (QAction *action = m_actions.value(id))
+            group->addAction(action);
+    }
 }
 
 void Commands::setEnabled(int id, bool enabled)

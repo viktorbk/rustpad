@@ -20,6 +20,8 @@ struct OpenedFile {
     int fileId = 0;
     // The chosen file is one the app already holds; its content was not read.
     bool alreadyOpen = false;
+    // The file could not be read; only its name is known.
+    bool unreadable = false;
     QString name;
     QByteArray bytes;
 };

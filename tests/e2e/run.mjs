@@ -1434,6 +1434,130 @@ async function main() {
             (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true
             && (await documentType()) === 'Normal text file' && (await checked('IDM_LANG_TEXT')), JSON.stringify(await tabs()));
 
+        // Typing, or another file command, while a file is being read or written -------------
+        // Reads and writes are held back here until the test lets them go.
+        await putFile('race.txt', utf8('first'));
+        await putFile('good.txt', utf8('good'));
+        await putFile('broken.txt', utf8('broken'));
+        await putFile('tool', utf8('#!/usr/bin/env python3\nprint(1)\n'));
+        await session.evaluate(`globalThis.held = { writes: [], reads: [], holdWrites: false, holdReads: false, unreadable: null };
+            globalThis.realCreateWritable = FileSystemFileHandle.prototype.createWritable;
+            globalThis.realGetFile = FileSystemFileHandle.prototype.getFile;
+            FileSystemFileHandle.prototype.createWritable = async function (...options) {
+                const writable = await realCreateWritable.apply(this, options);
+                if (!held.holdWrites) return writable;
+                const close = writable.close.bind(writable);
+                writable.close = () => new Promise((resolve, reject) => held.writes.push(() => close().then(resolve, reject)));
+                return writable;
+            };
+            FileSystemFileHandle.prototype.getFile = function () {
+                if (this.name === held.unreadable) return Promise.reject(new DOMException('The file is gone.', 'NotFoundError'));
+                if (!held.holdReads) return realGetFile.call(this);
+                return new Promise((resolve, reject) => held.reads.push(() => realGetFile.call(this).then(resolve, reject)));
+            };`);
+        const holding = (what) => until(() => session.evaluate(`held.${what}.length === 1`));
+        const letGo = (what) => session.evaluate(`held.hold${what[0].toUpperCase()}${what.slice(1)} = false; held.${what}.shift()()`);
+
+        await openFiles('race.txt');
+        await until(async () => (await titles()).includes('race.txt'));
+        await input.press('End', { ctrl: true });
+        await input.type(' saved');
+        await session.evaluate('held.holdWrites = true');
+        await trigger('IDM_FILE_SAVE');
+        await holding('writes');
+        await input.type(' later');
+        await letGo('writes');
+        check('text typed while the file is being written is not counted as saved',
+            (await fileHolds('race.txt', utf8('first saved'))) === true && (await text()) === 'first saved later'
+            && (await until(async () => (await tabNamed('race.txt')).modified)) === true
+            && (await until(async () => (await command('IDM_FILE_SAVE')).enabled)) === true,
+            `${JSON.stringify(await fileBytes('race.txt'))} ${JSON.stringify(await tabs())}`);
+        await trigger('IDM_FILE_CLOSE');
+        const askedBeforeClosing = await until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        await answer('Cancel');
+        check('so closing the tab asks about it instead of dropping it', Boolean(askedBeforeClosing) && (await titles()).includes('race.txt'));
+        await trigger('IDM_FILE_SAVE');
+        check('and saving again writes it',
+            (await fileHolds('race.txt', utf8('first saved later'))) === true && (await until(async () => !(await tabNamed('race.txt')).modified)) === true,
+            JSON.stringify(await fileBytes('race.txt')));
+
+        await putFile('race.txt', utf8('from disk'));
+        await session.evaluate('held.holdReads = true');
+        await trigger('IDM_FILE_RELOAD');
+        await holding('reads');
+        await input.type(' typed');
+        await letGo('reads');
+        const askedBeforeReloading = await until(async () => (await rect('dialogbutton:No')) !== null);
+        await answer('No');
+        check('text typed while the file is being read for Reload is asked about, not thrown away',
+            Boolean(askedBeforeReloading) && (await text()) === 'first saved later typed' && (await tabNamed('race.txt')).modified,
+            JSON.stringify(await text()));
+        await trigger('IDM_FILE_RELOAD');
+        await answer('Yes');
+        check('and answering Yes reloads', (await until(async () => (await text()) === 'from disk')) === true, JSON.stringify(await text()));
+
+        await trigger('IDM_FILE_NEW');
+        await input.type('draft');
+        await session.evaluate("testFiles.saveName = 'target.txt'; held.holdWrites = true");
+        await trigger('IDM_FILE_SAVEAS');
+        await holding('writes');
+        await openFiles('target.txt');
+        await sleep(300);
+        const tabsWhileWriting = await titles();
+        await letGo('writes');
+        check('opening a file while it is being saved under that name does not give it a second tab',
+            !tabsWhileWriting.includes('target.txt')
+            && (await until(async () => same(await tabNamed('target.txt'), { file: true, modified: false, title: 'target.txt' }))) === true
+            && (await sleep(400), (await titles()).filter((title) => title === 'target.txt').length === 1)
+            && (await text()) === 'draft' && (await fileHolds('target.txt', utf8('draft'))) === true,
+            `${tabsWhileWriting} -> ${await titles()} ${JSON.stringify(await text())}`);
+
+        await session.evaluate("held.unreadable = 'broken.txt'");
+        await openFiles('good.txt', 'broken.txt');
+        const openFailure = await until(async () => (await rect('dialogbutton:OK')) !== null);
+        await sleep(200);
+        await input.press('Enter');
+        await until(async () => (await rect('dialogbutton:OK')) === null);
+        check('when one of several files cannot be read, a message says so and the others still open',
+            Boolean(openFailure) && (await titles()).includes('good.txt') && !(await titles()).includes('broken.txt') && (await text()) === 'good',
+            `${await titles()} ${JSON.stringify(await text())}`);
+        await session.evaluate('held.unreadable = null');
+        await showTab('race.txt');
+        await openFiles('good.txt');
+        await sleep(400);
+        check('and opening the readable one again shows its tab, with its text',
+            (await titles()).filter((title) => title === 'good.txt').length === 1 && (await text()) === 'good',
+            `${await titles()} ${JSON.stringify(await text())}`);
+
+        await openFiles('tool');
+        await until(async () => (await titles()).includes('tool'));
+        const scriptTypes = [await documentType()];
+        await session.evaluate("testFiles.saveName = 'tool'");
+        await trigger('IDM_FILE_SAVEAS');
+        await sleep(500);
+        scriptTypes.push(await documentType());
+        await session.evaluate("testFiles.saveName = 'tool-copy'");
+        await trigger('IDM_FILE_SAVEAS');
+        await until(async () => (await titles()).includes('tool-copy'));
+        scriptTypes.push(await documentType());
+        check('a script recognised by its first line keeps its language when saved to its own file or under another name that does not tell',
+            same(scriptTypes, ['Python file', 'Python file', 'Python file']), JSON.stringify(scriptTypes));
+
+        await trigger('IDM_LANG_SQL');
+        await trigger('IDM_LANG_SQL');
+        check('choosing the language that is already chosen leaves it ticked',
+            (await checked('IDM_LANG_SQL')) && !(await checked('IDM_LANG_PYTHON')) && (await documentType()) === 'Structured Query Language file');
+
+        await session.evaluate(`FileSystemFileHandle.prototype.createWritable = realCreateWritable;
+            FileSystemFileHandle.prototype.getFile = realGetFile;`);
+        await trigger('IDM_FILE_CLOSEALL');
+        for (let question = 0; question < 4; question++) {
+            if (await until(async () => (await rect('dialogbutton:No')) !== null)) await clickOn('dialogbutton:No');
+            else break;
+        }
+        check('closing these leaves one fresh document, too',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true, JSON.stringify(await tabs()));
+
         // Browsers without file handles: files come in through an upload field and go out as downloads.
         await session.evaluate(`window.showOpenFilePicker = undefined; window.showSaveFilePicker = undefined;
             globalThis.downloads = [];

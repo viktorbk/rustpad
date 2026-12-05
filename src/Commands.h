@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QKeySequence>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -29,6 +30,9 @@ public:
     // Registers what the command does and enables it.
     void setHandler(int id, std::function<void()> handler);
     void setCheckable(int id);
+    // Makes the commands a set of which exactly one is ticked: choosing the
+    // ticked one again leaves it ticked.
+    void setExclusive(const QList<int> &ids);
 
     // Ignored for commands without a handler.
     void setEnabled(int id, bool enabled);

@@ -343,6 +343,7 @@ void MainWindow::registerCommands()
         m_commands->setCheckable(language);
         m_commands->setHandler(language, [this, language] { m_documents->chooseLanguage(m_documents->currentId(), language); });
     }
+    m_commands->setExclusive(m_languageCommands);
 }
 
 void MainWindow::configureEditor()
@@ -409,7 +410,7 @@ void MainWindow::detectLanguageOfInsertedText(qsizetype length, const QByteArray
                                                            static_cast<std::size_t>(sample.size()));
         const int language = static_cast<int>(editor_core::detect_language(bytes));
         if (language != cmd::IDM_LANG_TEXT)
-            m_documents->setLanguage(id, language);
+            m_documents->setDetectedLanguage(id, language);
     });
 }
 

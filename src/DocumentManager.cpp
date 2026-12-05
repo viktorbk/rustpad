@@ -28,6 +28,15 @@ DocumentManager::DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabB
     , m_attachLanguage(std::move(attachLanguage))
 {
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int tabIndex) { showDocument(tabIndex); });
+    // Every change to the text of the document the editor points at counts.
+    connect(m_editor, &ScintillaEditBase::modified, this, [this](Scintilla::ModificationFlags type) {
+        constexpr int textChange = static_cast<int>(Scintilla::ModificationFlags::InsertText)
+                | static_cast<int>(Scintilla::ModificationFlags::DeleteText);
+        if ((static_cast<int>(type) & textChange) == 0)
+            return;
+        if (const auto document = m_documents.find(m_lentId != 0 ? m_lentId : m_shownId); document != m_documents.end())
+            ++document->changes;
+    });
 
     newDocument();
 }
@@ -55,12 +64,6 @@ int DocumentManager::addFileDocument(const QString &name, const QByteArray &text
     document.encoding = encoding;
     loadText(text, eolMode);
     useLanguageOfFile(id, name);
-    // Where the name does not tell, the first line may (a "#!" line, "<?xml").
-    if (language(id) == cmd::IDM_LANG_TEXT) {
-        const auto start = rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.constData()),
-                                                           static_cast<std::size_t>(qMin<qsizetype>(text.size(), 256)));
-        setLanguage(id, static_cast<int>(editor_core::language_from_first_line(start)));
-    }
     emit changed();
     return id;
 }
@@ -313,10 +316,13 @@ int DocumentManager::language(int id) const
     return m_documents.value(id).language;
 }
 
-void DocumentManager::setLanguage(int id, int language)
+void DocumentManager::setLanguage(int id, int language, LanguageSource source)
 {
     const auto document = m_documents.find(id);
-    if (document == m_documents.end() || document->language == language)
+    if (document == m_documents.end())
+        return;
+    document->languageSource = source;
+    if (document->language == language)
         return;
     document->language = language;
     withDocument(id, [&] { m_attachLanguage(language); });
@@ -325,37 +331,81 @@ void DocumentManager::setLanguage(int id, int language)
 
 void DocumentManager::chooseLanguage(int id, int language)
 {
-    const auto document = m_documents.find(id);
-    if (document == m_documents.end())
-        return;
-    document->languageChosen = true;
-    setLanguage(id, language);
+    setLanguage(id, language, LanguageSource::Menu);
+}
+
+void DocumentManager::setDetectedLanguage(int id, int language)
+{
+    setLanguage(id, language, LanguageSource::Content);
 }
 
 bool DocumentManager::wantsLanguageDetection(int id) const
 {
     const auto document = m_documents.constFind(id);
-    return document != m_documents.constEnd() && document->untitled && !document->languageChosen
+    return document != m_documents.constEnd() && document->untitled && document->languageSource != LanguageSource::Menu
             && document->language == cmd::IDM_LANG_TEXT;
 }
 
-// As in Notepad++, the file name decides the language, also when that makes it
-// normal text, unless the user chose the language in the Language menu.
+// The language of a document that has got a file name. As in Notepad++, a
+// choice made in the Language menu stays, and otherwise the name decides: by
+// its extension or, for names like "Makefile", as a whole. A name that says
+// nothing leaves a language recognised in the text alone (saving a "#!"
+// script under a name without extension must not undo that), and has the
+// first line looked at where the language came from the old name.
 void DocumentManager::useLanguageOfFile(int id, const QString &name)
 {
-    if (m_documents.value(id).languageChosen)
+    const LanguageSource source = m_documents.value(id).languageSource;
+    if (source == LanguageSource::Menu)
         return;
+
     const QByteArray utf8 = name.toUtf8();
-    setLanguage(id, static_cast<int>(
-            editor_core::language_for_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())))));
+    const int byName = static_cast<int>(
+            editor_core::language_for_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
+    if (byName != cmd::IDM_LANG_TEXT) {
+        setLanguage(id, byName, LanguageSource::FileName);
+        return;
+    }
+    if (source == LanguageSource::Content)
+        return;
+
+    const QByteArray start = textStart(id, 256);
+    const int byFirstLine = static_cast<int>(editor_core::language_from_first_line(rust::Slice<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t *>(start.constData()), static_cast<std::size_t>(start.size()))));
+    setLanguage(id, byFirstLine, byFirstLine != cmd::IDM_LANG_TEXT ? LanguageSource::Content : LanguageSource::None);
 }
 
-void DocumentManager::markSaved(int id)
+QByteArray DocumentManager::textStart(int id, qsizetype maxBytes)
 {
-    if (!contains(id))
+    QByteArray result;
+    withDocument(id, [&] {
+        const sptr_t length = qMin<sptr_t>(m_editor->send(SCI_GETLENGTH), maxBytes);
+        const char *characters = reinterpret_cast<const char *>(m_editor->send(SCI_GETRANGEPOINTER, 0, length));
+        result = QByteArray(characters, static_cast<qsizetype>(length));
+    });
+    return result;
+}
+
+quint64 DocumentManager::revision(int id) const
+{
+    return m_documents.value(id).changes;
+}
+
+void DocumentManager::markSaved(int id, quint64 revision)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
         return;
-    withDocument(id, [&] { m_editor->send(SCI_SETSAVEPOINT); });
-    setModified(id, false);
+    // Text typed while the file was being written is not in the file. The
+    // file then holds a state the document has left, so nothing counts as
+    // saved: the save point is put where undoing and redoing cannot reach it.
+    const bool unchanged = document->changes == revision;
+    withDocument(id, [&] {
+        if (unchanged)
+            m_editor->send(SCI_SETSAVEPOINT);
+        else
+            m_editor->send(SCI_SETUNDOSAVEPOINT, static_cast<uptr_t>(-1));
+    });
+    setModified(id, !unchanged);
     emit changed();
 }
 
@@ -363,7 +413,7 @@ void DocumentManager::refreshModifiedState()
 {
     // While the editor is lent to another document, its state says nothing
     // about the shown one.
-    if (!m_editorLent && contains(m_shownId))
+    if (m_lentId == 0 && contains(m_shownId))
         setModified(m_shownId, m_editor->send(SCI_GETMODIFY) != 0);
 }
 
@@ -424,10 +474,10 @@ void DocumentManager::withDocument(int id, const std::function<void()> &action)
     // Nothing is painted between the two switches, so this is not visible.
     const auto shown = m_documents.find(m_shownId);
     rememberViewState(*shown);
-    m_editorLent = true;
+    m_lentId = id;
     m_editor->send(SCI_SETDOCPOINTER, 0, target->pointer);
     action();
     m_editor->send(SCI_SETDOCPOINTER, 0, shown->pointer);
-    m_editorLent = false;
+    m_lentId = 0;
     restoreViewState(*shown);
 }

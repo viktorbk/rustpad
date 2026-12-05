@@ -49,6 +49,8 @@ private:
     void requestClose(QList<int> ids);
     void closeNext();
     void loadReloaded(int id);
+    void addOpenedFile(const QString &name, const QByteArray &bytes, int fileId);
+    void openHeldFile(const QString &name, int fileId);
     void showError(const QString &title, const QString &text);
     void finish();
 

@@ -123,18 +123,53 @@ void FileController::open()
         const bool replaceCurrent = m_documents->count() == 1 && m_documents->isPristine(current);
 
         int opened = 0;
+        QStringList unreadable;
         for (const wasm_files::OpenedFile &file : files) {
-            if (const int existing = file.alreadyOpen ? m_documents->documentForFile(file.fileId) : 0) {
-                m_documents->activate(existing);
+            if (file.unreadable) {
+                unreadable.append(file.name);
                 continue;
             }
-            const editor_core::DecodedFile decoded = editor_core::decode_file(bytesOf(file.bytes));
-            m_documents->addFileDocument(file.name, toByteArray(decoded.text), decoded.encoding, eolModeOf(decoded), file.fileId);
+            if (file.alreadyOpen) {
+                if (const int existing = m_documents->documentForFile(file.fileId)) {
+                    m_documents->activate(existing);
+                } else {
+                    // The app holds the file but no tab shows it. Its content
+                    // was not read with the others, so it is read now: an
+                    // empty tab here would overwrite the file when saved.
+                    openHeldFile(file.name, file.fileId);
+                }
+                continue;
+            }
+            addOpenedFile(file.name, file.bytes, file.fileId);
             ++opened;
         }
         if (replaceCurrent && opened > 0)
             m_documents->close({current});
-        finish();
+        if (unreadable.isEmpty())
+            finish();
+        else
+            showError(tr("Open"), tr("Could not read:\n%1").arg(unreadable.join(QLatin1Char('\n'))));
+    });
+}
+
+void FileController::addOpenedFile(const QString &name, const QByteArray &bytes, int fileId)
+{
+    const editor_core::DecodedFile decoded = editor_core::decode_file(bytesOf(bytes));
+    m_documents->addFileDocument(name, toByteArray(decoded.text), decoded.encoding, eolModeOf(decoded), fileId);
+}
+
+void FileController::openHeldFile(const QString &name, int fileId)
+{
+    wasm_files::read(fileId, [this, name, fileId](const QByteArray &bytes, const QString &error) {
+        if (!error.isEmpty()) {
+            wasm_files::release(fileId);
+            showError(tr("Open"), tr("Could not read:\n%1").arg(name));
+        } else if (const int existing = m_documents->documentForFile(fileId)) {
+            m_documents->activate(existing);
+        } else {
+            addOpenedFile(name, bytes, fileId);
+            finish();
+        }
     });
 }
 
@@ -187,10 +222,11 @@ void FileController::saveNext(QList<int> ids, QStringList failures)
         return;
     }
     const QString name = m_documents->title(id);
+    const quint64 revision = m_documents->revision(id);
     const QByteArray bytes = toByteArray(editor_core::encode_file(bytesOf(m_documents->text(id)), m_documents->encoding(id)));
-    wasm_files::save(m_documents->fileId(id), bytes, [this, id, name, ids, failures](const wasm_files::SaveResult &result) mutable {
+    wasm_files::save(m_documents->fileId(id), bytes, [this, id, revision, name, ids, failures](const wasm_files::SaveResult &result) mutable {
         if (result.status == wasm_files::SaveStatus::Saved)
-            m_documents->markSaved(id);
+            m_documents->markSaved(id, revision);
         else
             failures.append(QStringLiteral("%1: %2").arg(name, result.error));
         saveNext(ids, failures);
@@ -219,14 +255,38 @@ void FileController::reload()
 
 void FileController::loadReloaded(int id)
 {
-    wasm_files::read(m_documents->fileId(id), [this, id](const QByteArray &bytes, const QString &error) {
+    const quint64 revision = m_documents->revision(id);
+    wasm_files::read(m_documents->fileId(id), [this, id, revision](const QByteArray &bytes, const QString &error) {
         if (!error.isEmpty()) {
             showError(tr("Reload"), error);
-        } else if (m_documents->contains(id)) {
-            const editor_core::DecodedFile decoded = editor_core::decode_file(bytesOf(bytes));
-            m_documents->reloadDocument(id, toByteArray(decoded.text), decoded.encoding, eolModeOf(decoded));
+            return;
         }
-        finish();
+        if (!m_documents->contains(id)) {
+            finish();
+            return;
+        }
+        const auto replace = [this, id, bytes] {
+            if (m_documents->contains(id)) {
+                const editor_core::DecodedFile decoded = editor_core::decode_file(bytesOf(bytes));
+                m_documents->reloadDocument(id, toByteArray(decoded.text), decoded.encoding, eolModeOf(decoded));
+            }
+            finish();
+        };
+        if (m_documents->revision(id) == revision) {
+            replace();
+            return;
+        }
+        // The user went on typing while the file was being read: that is asked
+        // about like any other changes a reload would throw away.
+        m_documents->activate(id);
+        ask(m_window, QMessageBox::Question, tr("Reload"),
+            tr("Are you sure you want to reload \"%1\" and lose the changes made here?").arg(m_documents->title(id)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No, [this, replace](int button) {
+                if (button == QMessageBox::Yes)
+                    replace();
+                else
+                    finish();
+            });
     });
 }
 
@@ -349,14 +409,17 @@ void FileController::saveDocument(int id, Done done)
         saveDocumentAs(id, std::move(done));
         return;
     }
+    const quint64 revision = m_documents->revision(id);
     const QByteArray bytes = toByteArray(editor_core::encode_file(bytesOf(m_documents->text(id)), m_documents->encoding(id)));
-    wasm_files::save(file, bytes, [this, id, done = std::move(done)](const wasm_files::SaveResult &result) {
+    wasm_files::save(file, bytes, [this, id, revision, done = std::move(done)](const wasm_files::SaveResult &result) {
         const bool saved = result.status == wasm_files::SaveStatus::Saved;
         if (saved)
-            m_documents->markSaved(id);
+            m_documents->markSaved(id, revision);
         else
             showError(tr("Save"), result.error);
-        done(saved);
+        // Not done if the user typed on while the file was written: closing
+        // the document now would lose that.
+        done(saved && !m_documents->isModified(id));
     });
 }
 
@@ -367,21 +430,22 @@ void FileController::saveDocumentAs(int id, Done done)
     if (m_documents->isUntitled(id) && !suggestedName.contains(QLatin1Char('.')))
         suggestedName += QStringLiteral(".txt");
 
+    const quint64 revision = m_documents->revision(id);
     const QByteArray bytes = toByteArray(editor_core::encode_file(bytesOf(m_documents->text(id)), m_documents->encoding(id)));
     wasm_files::saveAs(suggestedName, bytes, true, m_documents->fileId(id),
-                       [this, id, done = std::move(done)](const wasm_files::SaveResult &result) {
+                       [this, id, revision, done = std::move(done)](const wasm_files::SaveResult &result) {
         const bool saved = result.status == wasm_files::SaveStatus::Saved;
         if (saved && m_documents->contains(id)) {
             if (const int previous = m_documents->fileId(id); previous != 0 && previous != result.fileId)
                 wasm_files::release(previous);
             m_documents->setFile(id, result.name, result.fileId);
-            m_documents->markSaved(id);
+            m_documents->markSaved(id, revision);
         } else if (result.status == wasm_files::SaveStatus::Failed) {
             showError(tr("Save As"), result.error);
         } else if (result.status == wasm_files::SaveStatus::OpenElsewhere) {
             showError(tr("Save As"), openElsewhereMessage(result.name));
         }
-        done(saved);
+        done(saved && !m_documents->isModified(id));
     });
 }
 

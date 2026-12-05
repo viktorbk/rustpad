@@ -10,10 +10,21 @@ EM_JS_DEPS(editor_wasm_files, "$UTF8ToString,$stringToUTF8,$lengthBytesUTF8");
 //   handles  file id -> FileSystemFileHandle
 //   entries  files waiting to be copied into the app after open or read
 //   text     a file name or an error message waiting to be copied
+//   queue    the file work in progress; see state.serial
 EM_JS(void, editor_files_init, (), {
     if (Module.editorFiles) return;
-    const state = { handles: new Map(), nextId: 1, entries: [], text: "" };
+    const state = { handles: new Map(), nextId: 1, entries: [], text: "", queue: Promise.resolve() };
     state.message = (error) => String((error && error.message) || error);
+    // Reading and writing take time, and the user can start the next file
+    // command meanwhile. Each piece of work therefore waits for the one
+    // before it, including that one's report to the app: opening a file that
+    // is just being saved under that name then finds it already open, instead
+    // of a second tab getting the same file.
+    state.serial = (task) => {
+        const run = state.queue.then(task);
+        state.queue = run.catch(() => {});
+        return run;
+    };
     state.keep = (handle) => {
         const id = state.nextId++;
         state.handles.set(id, handle);
@@ -50,21 +61,32 @@ EM_JS(void, editor_files_open, (int request), {
         _editor_files_opened(request, entries.length);
     };
 
+    const unreadable = (name) => ({ id: 0, kind: 2, name, bytes: new Uint8Array(0) });
+
     if (window.showOpenFilePicker) {
+        // A file that cannot be read is reported as such and the others still
+        // open. A handle is only kept once its content has been read, so one
+        // that failed is not taken for an open file later.
         const fromHandles = async (handles) => {
             const entries = [];
             for (const handle of handles) {
-                const knownId = await state.idOf(handle);
-                if (knownId) {
-                    entries.push({ id: knownId, alreadyOpen: 1, name: handle.name, bytes: new Uint8Array(0) });
-                } else {
-                    const bytes = await state.contentOf(await handle.getFile());
-                    entries.push({ id: state.keep(handle), alreadyOpen: 0, name: handle.name, bytes });
+                try {
+                    const knownId = await state.idOf(handle);
+                    if (knownId) {
+                        entries.push({ id: knownId, kind: 1, name: handle.name, bytes: new Uint8Array(0) });
+                    } else {
+                        const bytes = await state.contentOf(await handle.getFile());
+                        entries.push({ id: state.keep(handle), kind: 0, name: handle.name, bytes });
+                    }
+                } catch (error) {
+                    entries.push(unreadable(handle.name));
                 }
             }
             return entries;
         };
-        window.showOpenFilePicker({ multiple: true }).then(fromHandles).then(finish, () => finish([]));
+        window.showOpenFilePicker({ multiple: true }).then(
+            (handles) => state.serial(async () => finish(await fromHandles(handles))).catch(() => finish([])),
+            () => finish([]));
         return;
     }
 
@@ -76,11 +98,10 @@ EM_JS(void, editor_files_open, (int request), {
     input.addEventListener("change", async () => {
         const entries = [];
         for (const file of input.files) {
-            // A file that cannot be read is left out; the others still open.
             try {
-                entries.push({ id: 0, alreadyOpen: 0, name: file.name, bytes: await state.contentOf(file) });
+                entries.push({ id: 0, kind: 0, name: file.name, bytes: await state.contentOf(file) });
             } catch (error) {
-                console.warn("Could not read " + file.name + ": " + state.message(error));
+                entries.push(unreadable(file.name));
             }
         }
         finish(entries);
@@ -92,9 +113,9 @@ EM_JS(void, editor_files_read, (int request, int id), {
     const state = Module.editorFiles;
     const read = async () => {
         const handle = state.handles.get(id);
-        return { id, alreadyOpen: 0, name: handle.name, bytes: await state.contentOf(await handle.getFile()) };
+        return { id, kind: 0, name: handle.name, bytes: await state.contentOf(await handle.getFile()) };
     };
-    read().then(
+    state.serial(() => read().then(
         (entry) => {
             state.entries = [entry];
             _editor_files_read_done(request, 1);
@@ -102,13 +123,14 @@ EM_JS(void, editor_files_read, (int request, int id), {
         (error) => {
             state.text = state.message(error);
             _editor_files_read_done(request, 0);
-        });
+        }));
 });
 
-// Fields: 0 file id, 1 already open, 2 content length, 3 name length in UTF-8 bytes.
+// Fields: 0 file id, 1 kind (0 read, 1 already open, 2 could not be read),
+// 2 content length, 3 name length in UTF-8 bytes.
 EM_JS(int, editor_files_entry_number, (int index, int field), {
     const entry = Module.editorFiles.entries[index];
-    return [entry.id, entry.alreadyOpen, entry.bytes.length, lengthBytesUTF8(entry.name)][field];
+    return [entry.id, entry.kind, entry.bytes.length, lengthBytesUTF8(entry.name)][field];
 });
 
 EM_JS(void, editor_files_entry_copy, (int index, char *name, int nameSize, char *bytes), {
@@ -136,7 +158,7 @@ EM_JS(void, editor_files_save, (int request, int id, const char *data, int size)
     const state = Module.editorFiles;
     const bytes = HEAPU8.slice(data, data + size);
     const save = async () => state.write(state.handles.get(id), bytes);
-    save().then(
+    state.serial(() => save().then(
         () => {
             state.text = "";
             _editor_files_saved(request, 1, id);
@@ -144,7 +166,7 @@ EM_JS(void, editor_files_save, (int request, int id, const char *data, int size)
         (error) => {
             state.text = state.message(error);
             _editor_files_saved(request, 0, 0);
-        });
+        }));
 });
 
 // `ownId` is the file the document already has, or 0: choosing that one again
@@ -167,28 +189,26 @@ EM_JS(void, editor_files_save_as, (int request, const char *suggestedName, const
         return;
     }
 
-    const save = async () => {
-        const handle = await window.showSaveFilePicker({ suggestedName: name });
-        const knownId = await state.idOf(handle);
-        const openElsewhere = knownId !== 0 && knownId !== ownId;
-        if (!openElsewhere) await state.write(handle, bytes);
-        return { handle, knownId, openElsewhere };
+    const failed = (error) => {
+        // Closing the picker without choosing a file is not an error.
+        const cancelled = Boolean(error) && error.name === "AbortError";
+        state.text = cancelled ? "" : state.message(error);
+        _editor_files_saved(request, cancelled ? 2 : 0, 0);
     };
-    save().then(
-        (saved) => {
-            state.text = saved.handle.name;
-            if (saved.openElsewhere) {
-                _editor_files_saved(request, 3, saved.knownId);
-            } else {
-                _editor_files_saved(request, 1, keep ? (saved.knownId || state.keep(saved.handle)) : 0);
-            }
-        },
-        (error) => {
-            // Closing the picker without choosing a file is not an error.
-            const cancelled = Boolean(error) && error.name === "AbortError";
-            state.text = cancelled ? "" : state.message(error);
-            _editor_files_saved(request, cancelled ? 2 : 0, 0);
-        });
+    // The picker has to open at once, while the click or key press counts;
+    // what follows takes its turn among the other file work.
+    const write = async (handle) => {
+        const knownId = await state.idOf(handle);
+        if (knownId !== 0 && knownId !== ownId) {
+            state.text = handle.name;
+            _editor_files_saved(request, 3, knownId);
+            return;
+        }
+        await state.write(handle, bytes);
+        state.text = handle.name;
+        _editor_files_saved(request, 1, keep ? (knownId || state.keep(handle)) : 0);
+    };
+    window.showSaveFilePicker({ suggestedName: name }).then((handle) => state.serial(() => write(handle).catch(failed)), failed);
 });
 
 EM_JS(void, editor_files_release, (int id), {
@@ -231,7 +251,9 @@ QList<wasm_files::OpenedFile> takeEntries(int count)
     for (int index = 0; index < count; ++index) {
         wasm_files::OpenedFile file;
         file.fileId = editor_files_entry_number(index, 0);
-        file.alreadyOpen = editor_files_entry_number(index, 1) != 0;
+        const int kind = editor_files_entry_number(index, 1);
+        file.alreadyOpen = kind == 1;
+        file.unreadable = kind == 2;
         file.bytes.resize(editor_files_entry_number(index, 2));
         QByteArray name(editor_files_entry_number(index, 3) + 1, '\0');
         editor_files_entry_copy(index, name.data(), static_cast<int>(name.size()), file.bytes.data());

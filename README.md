@@ -65,6 +65,14 @@ Files (`FileController`, `WasmFiles`):
   All is greyed out.
 - A file that is open in one tab is not written to from another: Save As and
   Save a Copy As onto it are refused with a message, as in Notepad++.
+- Reading and writing take time in which the user can go on typing or start
+  another command. A save counts only for the text that was written: what is
+  typed meanwhile leaves the document unsaved (`DocumentManager::revision`).
+  A reload that would replace text typed meanwhile asks first. File work is
+  done one piece at a time (`state.serial` in `WasmFiles.cpp`), so opening a
+  file that is just being saved under that name finds it open already.
+- When some of several chosen files cannot be read, the others open and a
+  message names the ones that failed.
 - Every dialog is opened without blocking and continues in a callback: Qt for
   WebAssembly cannot wait inside a nested event loop.
 - Chrome keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for itself,

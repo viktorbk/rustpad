@@ -70,9 +70,12 @@ public:
     // The Language menu command of the document's language; cmd::IDM_LANG_TEXT
     // for normal text.
     int language(int id) const;
-    void setLanguage(int id, int language);
-    // The same, as the user's own choice: it is not second-guessed afterwards.
+    // The language the user picked in the Language menu. It stays whatever the
+    // document is named or holds later.
     void chooseLanguage(int id, int language);
+    // A language recognised in the document's text. It stays until a file name
+    // names another one.
+    void setDetectedLanguage(int id, int language);
     // Whether the language may be guessed from the text: a document without a
     // file name that is still normal text, and not because the user said so.
     bool wantsLanguageDetection(int id) const;
@@ -88,11 +91,18 @@ public:
     // The document's text as UTF-8.
     QByteArray text(int id);
 
+    // A number that changes whenever the document's text does. Reading and
+    // writing files takes time in which the user can go on typing; the number
+    // from before, compared with the one after, tells whether the text that
+    // was written or is about to be replaced is still the document's text.
+    quint64 revision(int id) const;
+
     void setTitle(int id, const QString &title);
     // The document now belongs to this file (after Save As).
     void setFile(int id, const QString &name, int fileId);
-    // The document's content is what its file holds.
-    void markSaved(int id);
+    // The document's file holds the text the document had at `revision`. If
+    // the text has changed since, the document stays unsaved.
+    void markSaved(int id, quint64 revision);
 
     // Call after the editor's content may have changed: updates the saved or
     // unsaved state of the shown document.
@@ -103,6 +113,14 @@ signals:
     void changed();
 
 private:
+    // Where a document's language comes from, which decides what may replace it.
+    enum class LanguageSource {
+        None,
+        FileName,
+        Content,
+        Menu,
+    };
+
     struct Document {
         sptr_t pointer = 0;
         quint32 untitledNumber = 0;
@@ -111,7 +129,9 @@ private:
         int fileId = 0;
         editor_core::FileEncoding encoding = editor_core::FileEncoding::Utf8;
         int language = cmd::IDM_LANG_TEXT;
-        bool languageChosen = false;
+        LanguageSource languageSource = LanguageSource::None;
+        // Counts the changes to the text; see revision().
+        quint64 changes = 0;
         // View state while another document is shown.
         sptr_t anchor = 0;
         sptr_t caret = 0;
@@ -130,9 +150,11 @@ private:
     // shown document back.
     void withDocument(int id, const std::function<void()> &action);
     void setModified(int id, bool modified);
-    // Gives the document the language its file name stands for, unless the
-    // user chose one.
+    void setLanguage(int id, int language, LanguageSource source);
+    // Works out the language of a document that has got a file name.
     void useLanguageOfFile(int id, const QString &name);
+    // The first bytes of the document's text.
+    QByteArray textStart(int id, qsizetype maxBytes);
 
     ScintillaEditBase *m_editor;
     DocumentTabBar *m_tabBar;
@@ -141,6 +163,7 @@ private:
     QHash<int, Document> m_documents;
     int m_nextId = 1;
     int m_shownId = 0;
-    // The editor temporarily points at a document other than the shown one.
-    bool m_editorLent = false;
+    // The document the editor temporarily points at instead of the shown one,
+    // or 0.
+    int m_lentId = 0;
 };
