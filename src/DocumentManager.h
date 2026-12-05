@@ -127,7 +127,8 @@ private:
     // shown document back.
     void withDocument(int id, const std::function<void()> &action);
     void setModified(int id, bool modified);
-    // Gives the document the language its file name stands for, if any.
+    // Gives the document the language its file name stands for, unless the
+    // user chose one.
     void useLanguageOfFile(int id, const QString &name);
 
     ScintillaEditBase *m_editor;

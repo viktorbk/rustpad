@@ -13,7 +13,7 @@ mod menu_data;
 mod status_bar;
 
 use commands::{menu_entries, toolbar_entries};
-use detect::detect_language;
+use detect::{detect_language, language_from_first_line};
 use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
 use languages::{language_commands, language_description, language_for_file, language_setup};
@@ -160,12 +160,19 @@ mod ffi {
     struct TextStyle {
         /// The lexer's number for this kind of text.
         id: u8,
-        /// Colours as the editing component takes them: 0xBBGGRR.
+        /// Colours as the editing component takes them: 0xBBGGRR. A colour
+        /// that is not set stays the default one.
+        has_foreground: bool,
         foreground: u32,
+        has_background: bool,
         background: u32,
         bold: bool,
         italic: bool,
         underline: bool,
+        /// The background colour runs on to the window edge after a line's end.
+        eol_filled: bool,
+        /// Text of this kind is not shown.
+        hidden: bool,
     }
 
     /// What the editing component needs to highlight a language.
@@ -174,6 +181,9 @@ mod ffi {
         lexer: String,
         keywords: Vec<KeywordList>,
         properties: Vec<LexerProperty>,
+        /// The characters that make up a word in this language, or empty for
+        /// the usual ones.
+        word_chars: String,
         styles: Vec<TextStyle>,
     }
 
@@ -225,6 +235,10 @@ mod ffi {
         /// pasted into a new document: a language command, or the normal text
         /// command unless the signs are clear. `text` is UTF-8.
         fn detect_language(text: &[u8]) -> u32;
+
+        /// Notepad++'s rules for a file whose name does not tell its
+        /// language: a `#!` line, or the way an XML, HTML or PHP file starts.
+        fn language_from_first_line(text: &[u8]) -> u32;
 
         /// Detects a file's encoding and line endings and converts it to UTF-8.
         fn decode_file(bytes: &[u8]) -> DecodedFile;

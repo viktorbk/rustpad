@@ -77,24 +77,34 @@ Files (`FileController`, `WasmFiles`):
 
 Syntax highlighting (`Languages`, `languages.rs`):
 
-- Lexilla, the lexer library Notepad++ uses, does the highlighting. Keywords,
-  colours, file extensions and the status bar wording are imported from
-  Notepad++ (`langs.model.xml`, `stylers.model.xml`) into
-  `rust/editor_core/src/language_data.rs`.
-- Working so far: SQL. A language is chosen in the Language menu or by the
-  file's extension when a file is opened or saved under a new name; Language >
-  None (Normal Text) switches it off. Each document has its own language.
+- Lexilla, the lexer library Notepad++ uses, does the highlighting. Which
+  lexer a language uses, its keywords, colours, file extensions and status bar
+  wording are imported from Notepad++ (`ScintillaEditView`, `langs.model.xml`,
+  `stylers.model.xml`) into `rust/editor_core/src/language_data.rs`.
+- 91 languages of the Language menu work. Notepad++ sets most of them up with
+  one `setLexer()` call, which `tools/import_notepad_plus_plus.py` reads from
+  its source; the families it treats specially (C-like languages, JavaScript
+  and TypeScript, HTML with PHP, ASP and JavaScript inside it, XML, JSON) are
+  described by hand in that script (`SPECIAL_LANGUAGES`). Not offered:
+  Objective-C (its lexer is Notepad++'s own), user-defined languages and
+  MS-DOS Style.
+- A language is chosen in the Language menu, or by the file: by its extension,
+  by its name (`Makefile`, `CMakeLists.txt`) or, where those do not tell, by
+  its first line (a `#!` line, `<?xml`, `<?php`, `<html`). As in Notepad++, a
+  new file name decides anew unless the language was picked in the menu.
+  Language > None (Normal Text) switches highlighting off. Each document has
+  its own language.
 - Text pasted into a new, empty document that is still normal text is looked
-  at, and SQL is recognised by its statements (`detect.rs`). This goes beyond
-  Notepad++. It leaves prose and other programming languages alone, never
-  overrides a language the user chose, and does not react to typing.
-- Keywords are bold as in Notepad++. Qt for WebAssembly brings only the regular
-  face of the editor font and does not fake bold for fixed-width fonts, so the
-  bold face is bundled (`resources/fonts`).
-- Adding a language whose Notepad++ setup is a plain `setLexer()` call takes a
-  row in `LANGUAGES` in `tools/import_notepad_plus_plus.py` and a rerun of that
-  script; languages with special handling in Notepad++ (C-like languages,
-  HTML/XML and others) need code as well. Folding is not built yet.
+  at: the first-line rules apply, and SQL is recognised by its statements
+  (`detect.rs`), which goes beyond Notepad++. It leaves prose and other
+  programming languages alone, never overrides a language the user chose, and
+  does not react to typing.
+- Bold and italic are drawn as in Notepad++. Qt for WebAssembly brings only the
+  regular face of the editor font and does not fake bold for fixed-width
+  fonts, so the bold face is bundled (`resources/fonts`); italic is slanted by
+  Qt.
+- Not built yet: folding (the lexers already work out the fold levels), the
+  per-language tab settings, and Notepad++'s substyles for user keywords.
 
 Browser-specific behaviour worth knowing:
 

@@ -24,18 +24,26 @@ pub struct LanguageDef {
     /// Words for the lexer's keyword lists, by list index.
     pub keyword_lists: &'static [(u8, &'static str)],
     pub properties: &'static [(&'static str, &'static str)],
+    /// The characters that make up a word, where the language has its own
+    /// idea of that; otherwise empty.
+    pub word_chars: &'static str,
     pub styles: &'static [StyleDef],
 }
 
 pub struct StyleDef {
     /// The lexer's number for this kind of text.
     pub id: u8,
-    /// 0xRRGGBB.
-    pub foreground: u32,
-    pub background: u32,
+    /// 0xRRGGBB, or `None` for the default colour.
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    /// The background colour runs on to the edge of the window after the end
+    /// of a line.
+    pub eol_filled: bool,
+    /// Text of this kind is not shown.
+    pub hidden: bool,
 }
 
 /// The command for a document without a language.
@@ -50,16 +58,35 @@ pub fn language_commands() -> Vec<u32> {
     std::iter::once(NORMAL_TEXT).chain(LANGUAGES.iter().map(|language| language.command)).collect()
 }
 
-/// The language a file name stands for, going by its extension as Notepad++
-/// does; `NORMAL_TEXT` when the extension says nothing.
+/// File names that tell the language where the extension does not, as in
+/// Notepad++ (`Buffer::setFileName`).
+const FILE_NAMES: &[(&str, u32)] = &[
+    ("makefile", id::IDM_LANG_MAKEFILE),
+    ("GNUmakefile", id::IDM_LANG_MAKEFILE),
+    ("CMakeLists.txt", id::IDM_LANG_CMAKE),
+    ("SConstruct", id::IDM_LANG_PYTHON),
+    ("SConscript", id::IDM_LANG_PYTHON),
+    ("wscript", id::IDM_LANG_PYTHON),
+    ("Rakefile", id::IDM_LANG_RUBY),
+    ("Vagrantfile", id::IDM_LANG_RUBY),
+    ("crontab", id::IDM_LANG_BASH),
+    ("PKGBUILD", id::IDM_LANG_BASH),
+    ("APKBUILD", id::IDM_LANG_BASH),
+];
+
+/// The language a file name stands for: by its extension, then by the name
+/// itself, as Notepad++ does; `NORMAL_TEXT` when neither says anything.
 pub fn language_for_file(name: &str) -> u32 {
-    let Some((_, extension)) = name.rsplit_once('.') else {
-        return NORMAL_TEXT;
-    };
-    LANGUAGES
-        .iter()
-        .find(|language| language.extensions.iter().any(|known| known.eq_ignore_ascii_case(extension)))
-        .map_or(NORMAL_TEXT, |language| language.command)
+    let by_extension = name.rsplit_once('.').and_then(|(_, extension)| {
+        LANGUAGES.iter().find(|language| language.extensions.iter().any(|known| known.eq_ignore_ascii_case(extension)))
+    });
+    let by_name = || FILE_NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).and_then(|(_, command)| find(*command));
+    by_extension.or_else(by_name).map_or(NORMAL_TEXT, |language| language.command)
+}
+
+/// Whether the command stands for a language that can be chosen.
+pub fn is_language(command: u32) -> bool {
+    find(command).is_some()
 }
 
 /// What the status bar calls a document in this language.
@@ -71,7 +98,13 @@ pub fn language_description(command: u32) -> String {
 /// text, and for a command that is not a language, the lexer name is empty.
 pub fn language_setup(command: u32) -> LanguageSetup {
     let Some(language) = find(command) else {
-        return LanguageSetup { lexer: String::new(), keywords: Vec::new(), properties: Vec::new(), styles: Vec::new() };
+        return LanguageSetup {
+            lexer: String::new(),
+            keywords: Vec::new(),
+            properties: Vec::new(),
+            word_chars: String::new(),
+            styles: Vec::new(),
+        };
     };
     LanguageSetup {
         lexer: language.lexer.to_owned(),
@@ -85,16 +118,21 @@ pub fn language_setup(command: u32) -> LanguageSetup {
             .iter()
             .map(|(name, value)| LexerProperty { name: (*name).to_owned(), value: (*value).to_owned() })
             .collect(),
+        word_chars: language.word_chars.to_owned(),
         styles: language
             .styles
             .iter()
             .map(|style| TextStyle {
                 id: style.id,
-                foreground: scintilla_colour(style.foreground),
-                background: scintilla_colour(style.background),
+                has_foreground: style.foreground.is_some(),
+                foreground: style.foreground.map_or(0, scintilla_colour),
+                has_background: style.background.is_some(),
+                background: style.background.map_or(0, scintilla_colour),
                 bold: style.bold,
                 italic: style.italic,
                 underline: style.underline,
+                eol_filled: style.eol_filled,
+                hidden: style.hidden,
             })
             .collect(),
     }
@@ -126,17 +164,119 @@ mod tests {
 
     #[test]
     fn other_file_names_are_normal_text() {
-        for name in ["notes.txt", "sql", "new 1", "query.sql.bak", "trailing.", "", "æøå.sqlx"] {
+        for name in ["notes.txt", "sql", "new 1", "query.sql.bak", "trailing.", "", "æøå.sqlx", "readme.md"] {
             assert_eq!(language_for_file(name), NORMAL_TEXT, "{name}");
         }
+    }
+
+    #[test]
+    fn extensions_of_common_languages() {
+        for (name, command) in [
+            ("main.c", id::IDM_LANG_C),
+            ("main.cpp", id::IDM_LANG_CPP),
+            ("widget.H", id::IDM_LANG_CPP),
+            ("Program.cs", id::IDM_LANG_CS),
+            ("Main.java", id::IDM_LANG_JAVA),
+            ("app.js", id::IDM_LANG_JS),
+            ("app.ts", id::IDM_LANG_TYPESCRIPT),
+            ("data.json", id::IDM_LANG_JSON),
+            ("index.html", id::IDM_LANG_HTML),
+            ("index.php", id::IDM_LANG_PHP),
+            ("layout.xml", id::IDM_LANG_XML),
+            ("style.css", id::IDM_LANG_CSS),
+            ("script.py", id::IDM_LANG_PYTHON),
+            ("lib.rs", id::IDM_LANG_RUST),
+            ("main.go", id::IDM_LANG_GOLANG),
+            ("run.sh", id::IDM_LANG_BASH),
+            ("build.bat", id::IDM_LANG_BATCH),
+            ("deploy.ps1", id::IDM_LANG_POWERSHELL),
+            ("config.yml", id::IDM_LANG_YAML),
+            ("settings.ini", id::IDM_LANG_INI),
+            ("Cargo.toml", id::IDM_LANG_TOML),
+            // Two languages claim .tex; the first in Notepad++'s list gets it.
+            ("paper.tex", id::IDM_LANG_LATEX),
+        ] {
+            assert_eq!(language_for_file(name), command, "{name}");
+        }
+    }
+
+    #[test]
+    fn some_file_names_tell_the_language_by_themselves() {
+        assert_eq!(language_for_file("Makefile"), id::IDM_LANG_MAKEFILE);
+        assert_eq!(language_for_file("GNUmakefile"), id::IDM_LANG_MAKEFILE);
+        assert_eq!(language_for_file("CMakeLists.txt"), id::IDM_LANG_CMAKE);
+        assert_eq!(language_for_file("Vagrantfile"), id::IDM_LANG_RUBY);
+        assert_eq!(language_for_file("PKGBUILD"), id::IDM_LANG_BASH);
+        assert_eq!(language_for_file("Makefile.txt"), NORMAL_TEXT);
+    }
+
+    #[test]
+    fn every_language_is_complete_and_consistent() {
+        let mut commands = std::collections::HashSet::new();
+        for language in LANGUAGES {
+            let name = language.name;
+            assert!(commands.insert(language.command), "{name}: command used twice");
+            assert_ne!(language.command, NORMAL_TEXT, "{name}");
+            assert!(!language.lexer.is_empty() && !language.description.is_empty(), "{name}");
+            assert!(!language.extensions.is_empty(), "{name}: no file extension");
+            assert!(!language.styles.is_empty(), "{name}: no styles");
+
+            let mut lists = std::collections::HashSet::new();
+            for (index, words) in language.keyword_lists {
+                // Lexilla lexers take at most nine keyword lists.
+                assert!(*index <= 8 && lists.insert(*index), "{name}: keyword list {index}");
+                assert!(!words.is_empty() && !words.contains("  ") && *words == words.trim(), "{name}: keyword list {index}");
+            }
+            let mut styles = std::collections::HashSet::new();
+            assert!(language.styles.iter().all(|style| styles.insert(style.id)), "{name}: style listed twice");
+        }
+        assert!(LANGUAGES.len() >= 90, "{} languages", LANGUAGES.len());
+        assert!(!is_language(id::IDM_LANG_OBJC) && !is_language(NORMAL_TEXT));
+    }
+
+    #[test]
+    fn c_like_languages_share_the_cpp_lexer() {
+        let cpp = language_setup(id::IDM_LANG_CPP);
+        assert_eq!(cpp.lexer, "cpp");
+        let words = |index: u8| cpp.keywords.iter().find(|list| list.index == index).map_or("", |list| list.words.as_str());
+        assert!(words(0).split(' ').any(|word| word == "return"));
+        assert!(words(1).split(' ').any(|word| word == "int"));
+        // Doxygen keywords, shared by the whole family.
+        assert!(words(2).split(' ').any(|word| word == "param"));
+        assert!(cpp.properties.iter().any(|property| property.name == "lexer.cpp.track.preprocessor" && property.value == "0"));
+        for command in [id::IDM_LANG_C, id::IDM_LANG_CS, id::IDM_LANG_JAVA, id::IDM_LANG_JS, id::IDM_LANG_TYPESCRIPT, id::IDM_LANG_GOLANG] {
+            assert_eq!(language_setup(command).lexer, "cpp");
+        }
+    }
+
+    #[test]
+    fn html_carries_the_languages_embedded_in_it() {
+        let html = language_setup(id::IDM_LANG_HTML);
+        assert_eq!(html.lexer, "hypertext");
+        let words = |index: u8| html.keywords.iter().find(|list| list.index == index).map_or("", |list| list.words.as_str());
+        assert!(words(0).split(' ').any(|word| word == "div"), "HTML tags");
+        assert!(words(1).split(' ').any(|word| word == "function"), "JavaScript");
+        assert!(words(4).split(' ').any(|word| word == "echo"), "PHP");
+        // Script blocks are tinted to the edge of the window.
+        assert!(html.styles.iter().any(|style| style.eol_filled));
+        assert_eq!(language_setup(id::IDM_LANG_PHP).lexer, "hypertext");
+        assert_eq!(language_setup(id::IDM_LANG_XML).lexer, "xml");
+    }
+
+    #[test]
+    fn languages_with_their_own_word_characters() {
+        assert!(language_setup(id::IDM_LANG_RUST).word_chars.ends_with("_#"));
+        assert!(language_setup(id::IDM_LANG_SQL).word_chars.is_empty());
     }
 
     #[test]
     fn descriptions_are_notepad_plus_plus_wording() {
         assert_eq!(language_description(id::IDM_LANG_SQL), "Structured Query Language file");
         assert_eq!(language_description(NORMAL_TEXT), "Normal text file");
-        // A language that is not built yet reads as normal text.
-        assert_eq!(language_description(id::IDM_LANG_C), "Normal text file");
+        assert_eq!(language_description(id::IDM_LANG_CPP), "C++ source file");
+        assert_eq!(language_description(id::IDM_LANG_PYTHON), "Python file");
+        // A language that is not offered reads as normal text.
+        assert_eq!(language_description(id::IDM_LANG_OBJC), "Normal text file");
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! text that reads like prose or like another programming language. A wrong
 //! guess only costs some colour, and Language > None takes it away again.
 
-use crate::languages::NORMAL_TEXT;
+use crate::languages::{NORMAL_TEXT, is_language};
 use crate::menu_data::id;
 
 /// Only the start of a long text is looked at.
@@ -21,6 +21,10 @@ const CLEAR: u32 = SQL_THRESHOLD;
 
 /// The language of the text, or `NORMAL_TEXT` unless the signs are clear.
 pub fn detect_language(text: &[u8]) -> u32 {
+    let by_first_line = language_from_first_line(text);
+    if by_first_line != NORMAL_TEXT {
+        return by_first_line;
+    }
     let sample = &text[..text.len().min(SAMPLE_BYTES)];
     let lowered = String::from_utf8_lossy(sample).to_ascii_lowercase();
     if sql_score(&lowered) >= SQL_THRESHOLD {
@@ -28,6 +32,47 @@ pub fn detect_language(text: &[u8]) -> u32 {
     } else {
         NORMAL_TEXT
     }
+}
+
+/// How far into the first line Notepad++ looks.
+const FIRST_LINE_BYTES: usize = 40;
+
+/// Interpreters named on a `#!` line, in the order Notepad++ tries them.
+const SHEBANG_LANGUAGES: &[(&str, u32)] = &[
+    ("sh", id::IDM_LANG_BASH),
+    ("python", id::IDM_LANG_PYTHON),
+    ("perl", id::IDM_LANG_PERL),
+    ("php", id::IDM_LANG_PHP),
+    ("ruby", id::IDM_LANG_RUBY),
+    ("node", id::IDM_LANG_JS),
+];
+
+/// Ways a file can start, in the order Notepad++ tries them: `<?` alone has to
+/// come after the two longer ones.
+const FIRST_LINE_LANGUAGES: &[(&str, u32)] = &[
+    ("<?xml", id::IDM_LANG_XML),
+    ("<?php", id::IDM_LANG_PHP),
+    ("<html", id::IDM_LANG_HTML),
+    ("<!DOCTYPE html", id::IDM_LANG_HTML),
+    ("<?", id::IDM_LANG_PHP),
+];
+
+/// Notepad++'s rules for a file whose name does not tell its language
+/// (`FileManager::detectLanguageFromTextBeginning`): a `#!` line naming an
+/// interpreter, or the way an XML, HTML or PHP file starts.
+pub fn language_from_first_line(text: &[u8]) -> u32 {
+    let text = text.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(text);
+    let start = text.iter().position(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n')).unwrap_or(text.len());
+    let line = &text[start..text.len().min(start + FIRST_LINE_BYTES)];
+    let line = &line[..line.iter().position(|byte| matches!(byte, b'\r' | b'\n')).unwrap_or(line.len())];
+    let contains = |wanted: &str| line.windows(wanted.len()).any(|window| window == wanted.as_bytes());
+
+    let found = if line.starts_with(b"#!") {
+        SHEBANG_LANGUAGES.iter().find(|(interpreter, _)| contains(interpreter))
+    } else {
+        FIRST_LINE_LANGUAGES.iter().find(|(beginning, _)| line.starts_with(beginning.as_bytes()))
+    };
+    found.map(|(_, command)| *command).filter(|command| is_language(*command)).unwrap_or(NORMAL_TEXT)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -320,6 +365,30 @@ mod tests {
 
     fn is_sql(text: &str) -> bool {
         detect_language(text.as_bytes()) == id::IDM_LANG_SQL
+    }
+
+    #[test]
+    fn the_first_line_can_tell_the_language() {
+        for (text, command) in [
+            ("#!/bin/bash\necho hi", id::IDM_LANG_BASH),
+            ("#!/usr/bin/env python3\nprint(1)", id::IDM_LANG_PYTHON),
+            ("#!/usr/bin/perl -w", id::IDM_LANG_PERL),
+            ("#!/usr/bin/env node\nconsole.log(1)", id::IDM_LANG_JS),
+            ("#!/usr/bin/ruby", id::IDM_LANG_RUBY),
+            ("<?xml version=\"1.0\"?>\n<a/>", id::IDM_LANG_XML),
+            ("\n\n  <?xml version=\"1.0\"?>", id::IDM_LANG_XML),
+            ("\u{FEFF}<?xml version=\"1.0\"?>", id::IDM_LANG_XML),
+            ("<?php echo 1;", id::IDM_LANG_PHP),
+            ("<? echo 1;", id::IDM_LANG_PHP),
+            ("<html lang=\"en\">", id::IDM_LANG_HTML),
+            ("<!DOCTYPE html>\n<html>", id::IDM_LANG_HTML),
+        ] {
+            assert_eq!(language_from_first_line(text.as_bytes()), command, "{text}");
+            assert_eq!(detect_language(text.as_bytes()), command, "{text}");
+        }
+        for text in ["", "   ", "#!/usr/bin/awk -f", "# just a comment", "hello <?xml", "<div>", "<!doctype html>", "text\n#!/bin/bash"] {
+            assert_eq!(language_from_first_line(text.as_bytes()), NORMAL_TEXT, "{text}");
+        }
     }
 
     #[test]

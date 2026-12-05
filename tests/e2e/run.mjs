@@ -312,6 +312,14 @@ function loadScintillaConstants() {
     return constants;
 }
 
+// The languages with syntax highlighting, as the Rust core has them:
+// [{ command, name, lexer, description }].
+function loadLanguages() {
+    const data = readFileSync(path.join(repoRoot, 'rust', 'editor_core', 'src', 'language_data.rs'), 'utf8');
+    const pattern = /command: (\d+),\s+name: "([^"]+)",\s+lexer: "([^"]+)",\s+description: "([^"]*)",/g;
+    return [...data.matchAll(pattern)].map(([, command, name, lexer, description]) => ({ command: Number(command), name, lexer, description }));
+}
+
 // Command ids by name, e.g. CMD.IDM_FILE_NEW.
 function loadCommandIds() {
     const header = readFileSync(path.join(repoRoot, 'src', 'generated', 'CommandIds.h'), 'utf8');
@@ -1262,8 +1270,52 @@ async function main() {
         check('Language > None (Normal Text) takes the highlighting away',
             (await until(async () => same(await stylesAt(...queryPositions), [0, 0, 0, 0, 0]))) === true
             && (await documentType()) === 'Normal text file', `${await stylesAt(...queryPositions)} ${await documentType()}`);
-        check('languages that are not built yet stay greyed out',
-            (await command('IDM_LANG_C')).enabled === false && (await trigger('IDM_LANG_C')) === false);
+        check('a language that is not offered (Objective-C) stays greyed out',
+            (await command('IDM_LANG_OBJC')).enabled === false && (await trigger('IDM_LANG_OBJC')) === false);
+
+        // Every language of the Language menu: choosing it attaches a lexer, which
+        // then works through text that is not of its kind without tripping up.
+        const languages = loadLanguages();
+        await trigger('IDM_FILE_NEW');
+        await input.type('int main() { return 0; } // "x" \'y\' <a b="c">1.5</a> # $v = @(1) -- ;');
+        const languageFailures = [];
+        for (const language of languages) {
+            const ran = await session.evaluate(`editorTest.trigger(${language.command})`);
+            await sci('SCI_COLOURISE', 0, -1);
+            const lexer = await sci('SCI_GETLEXER');
+            const shown = await documentType();
+            if (!ran || lexer <= 1 || shown !== language.description) languageFailures.push(`${language.name}: ran ${ran}, lexer ${lexer}, "${shown}"`);
+        }
+        check(`all ${languages.length} languages of the Language menu can be chosen, each with its lexer and its name in the status bar`,
+            languages.length >= 90 && languageFailures.length === 0, languageFailures.slice(0, 5).join(' | '));
+        await undoAll();
+        await trigger('IDM_FILE_CLOSE');
+        await until(async () => (await titles()).length === 1);
+
+        // A closer look at some of them, by the style numbers their lexers give.
+        const highlighted = async (languageCommand, source, expected) => {
+            await trigger('IDM_FILE_NEW');
+            await input.type(source);
+            await trigger(languageCommand);
+            const positions = Object.keys(expected).map(Number);
+            const wanted = Object.values(expected);
+            const matches = await until(async () => same(await stylesAt(...positions), wanted));
+            const detail = `${positions} -> ${await stylesAt(...positions)}, expected ${wanted}`;
+            await undoAll();
+            await trigger('IDM_FILE_CLOSE');
+            await until(async () => (await titles()).length === 1);
+            return [matches === true, detail];
+        };
+        check('C++: types, keywords, numbers and comments',
+            ...await highlighted('IDM_LANG_CPP', 'int main() { return 0; } // done', { 0: 16, 13: 5, 20: 4, 25: 2 }));
+        check('Python: keywords, function names and comments',
+            ...await highlighted('IDM_LANG_PYTHON', 'def f(x):  # note', { 0: 5, 4: 9, 11: 1 }));
+        check('JSON: property names, strings, numbers and keywords',
+            ...await highlighted('IDM_LANG_JSON', '{"name": "x", "n": 42, "ok": true}', { 2: 4, 10: 2, 19: 1, 29: 11 }));
+        check('HTML: tags and attributes, and JavaScript inside a script element',
+            ...await highlighted('IDM_LANG_HTML', '<p class="a">x</p><script>var a = 1;</script>', { 1: 1, 3: 3, 26: 47, 34: 45 }));
+        check('XML: tags and attributes',
+            ...await highlighted('IDM_LANG_XML', '<?xml version="1.0"?><a b="c">t</a>', { 22: 1, 24: 3 }));
 
         // A file's extension chooses the language, when opening and in Save As.
         await putFile('report.sql', utf8('SELECT id FROM orders;\n'));
@@ -1279,6 +1331,44 @@ async function main() {
             (await until(async () => (await titles()).includes('script.sql'))) === true
             && (await until(async () => same(await stylesAt(0, 7), [SQL.keyword, SQL.number]))) === true
             && (await documentType()) === 'Structured Query Language file', `${await titles()} ${await stylesAt(0, 7)}`);
+        await session.evaluate("testFiles.saveName = 'script.txt'");
+        await trigger('IDM_FILE_SAVEAS');
+        check('and saving it under a .txt name makes it normal text again, as the name now says',
+            (await until(async () => (await titles()).includes('script.txt'))) === true
+            && (await until(async () => (await documentType()) === 'Normal text file')) === true && same(await stylesAt(0, 7), [0, 0]),
+            `${await titles()} ${await documentType()}`);
+
+        // Other languages by file name, and by the first line where the name does not tell.
+        const opensAs = async (name, content) => {
+            await putFile(name, utf8(content));
+            await openFiles(name);
+            await until(async () => (await titles()).includes(name));
+            await sleep(100);
+            const type = await documentType();
+            // Closed again, so the tab strip does not fill up and scroll.
+            await trigger('IDM_FILE_CLOSE');
+            await until(async () => !(await titles()).includes(name));
+            return type;
+        };
+        const openedAs = [
+            await opensAs('main.cpp', 'int main() {}\n'),
+            await opensAs('tool.py', 'print(1)\n'),
+            await opensAs('data.json', '{}\n'),
+            await opensAs('page.html', '<p>x</p>\n'),
+            await opensAs('Makefile', 'all:\n\techo hi\n'),
+            await opensAs('CMakeLists.txt', 'project(x)\n'),
+        ];
+        check('files open in the language their name stands for',
+            same(openedAs, ['C++ source file', 'Python file', 'JSON file', 'Hyper Text Markup Language file', 'Makefile', 'CMake file']),
+            JSON.stringify(openedAs));
+        const byFirstLine = [
+            await opensAs('backup', '#!/bin/bash\necho hi\n'),
+            await opensAs('feed.txt', '<?xml version="1.0"?>\n<feed/>\n'),
+            await opensAs('plain', 'just some notes\n'),
+        ];
+        check('where the name does not tell, the first line can: a #! line, an XML declaration',
+            same(byFirstLine, ['Unix script file', 'eXtensible Markup Language file', 'Normal text file']), JSON.stringify(byFirstLine));
+
         await showTab('new 1');
         await trigger('IDM_LANG_SQL');
         await session.evaluate("testFiles.saveName = 'plain.txt'");

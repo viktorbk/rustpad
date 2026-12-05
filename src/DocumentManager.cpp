@@ -5,6 +5,7 @@
 #include <ScintillaEditBase.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -54,6 +55,12 @@ int DocumentManager::addFileDocument(const QString &name, const QByteArray &text
     document.encoding = encoding;
     loadText(text, eolMode);
     useLanguageOfFile(id, name);
+    // Where the name does not tell, the first line may (a "#!" line, "<?xml").
+    if (language(id) == cmd::IDM_LANG_TEXT) {
+        const auto start = rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(text.constData()),
+                                                           static_cast<std::size_t>(qMin<qsizetype>(text.size(), 256)));
+        setLanguage(id, static_cast<int>(editor_core::language_from_first_line(start)));
+    }
     emit changed();
     return id;
 }
@@ -313,15 +320,15 @@ bool DocumentManager::wantsLanguageDetection(int id) const
             && document->language == cmd::IDM_LANG_TEXT;
 }
 
-// As in Notepad++, a file name that says nothing about the language leaves
-// the document's language as it is.
+// As in Notepad++, the file name decides the language, also when that makes it
+// normal text, unless the user chose the language in the Language menu.
 void DocumentManager::useLanguageOfFile(int id, const QString &name)
 {
+    if (m_documents.value(id).languageChosen)
+        return;
     const QByteArray utf8 = name.toUtf8();
-    const int language = static_cast<int>(
-            editor_core::language_for_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
-    if (language != cmd::IDM_LANG_TEXT)
-        setLanguage(id, language);
+    setLanguage(id, static_cast<int>(
+            editor_core::language_for_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())))));
 }
 
 void DocumentManager::markSaved(int id)
