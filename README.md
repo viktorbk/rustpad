@@ -1,0 +1,70 @@
+# Editor (working title)
+
+A Notepad++-style text editor that runs in the browser as WebAssembly.
+
+- **User interface:** Qt Widgets (Qt for WebAssembly), thin C++ layer in `src/`.
+- **Editing engine:** Scintilla 5.6.9 with its own Qt widget, plus Lexilla 5.5.5
+  (the versions shipped with Notepad++ 8.9.9). Fetched at configure time by
+  `cmake/Scintilla.cmake`, pinned by SHA-256.
+- **Logic:** Rust crate `rust/editor_core`, linked in as a static library and
+  called from C++ through a [cxx](https://cxx.rs) bridge (`cmake/RustCore.cmake`).
+
+## Status
+
+Step 0 (toolchain proof): a main window with the Scintilla editor and a status
+bar text that comes from the Rust core.
+
+## Toolchain (one-time setup, Windows)
+
+Everything lives in one folder outside the repo, referred to as `<toolchain>`.
+
+| Tool | Version | Notes |
+|---|---|---|
+| Emscripten | 5.0.5 | the version Qt 6.12 is built with; must match exactly |
+| Qt for WebAssembly | 6.12.1 `wasm_singlethread` | modules: qtbase, qt5compat |
+| Qt host tools | 6.12.1 `msvc2022_64` | qtbase only (moc, rcc, uic) |
+| Rust target | `wasm32-unknown-emscripten` | |
+| CMake, Ninja | from PyPI | installed into `<toolchain>\venv` |
+
+```powershell
+$tc = "D:\prjs\wasm\toolchain"   # any folder without spaces
+
+git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$tc\emsdk"
+& "$tc\emsdk\emsdk.bat" install 5.0.5
+& "$tc\emsdk\emsdk.bat" activate 5.0.5
+
+python -m venv "$tc\venv"
+& "$tc\venv\Scripts\python.exe" -m pip install py7zr cmake ninja
+
+$py = "$tc\venv\Scripts\python.exe"; $qt = "$tc\qt\6.12.1"
+& $py tools\fetch_qt.py --repo all_os/wasm/qt6_6121/qt6_6121_wasm_singlethread `
+    --package "^qt\.qt6\.6121\.(addons\.qt5compat\.)?wasm_singlethread$" `
+    --archive "^(qtbase|qt5compat)-" --out "$qt\wasm_singlethread" --cache "$tc\qt\_downloads"
+& $py tools\fetch_qt.py --repo windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64 `
+    --package "^qt\.qt6\.6121\.win64_msvc2022_64$" `
+    --archive "^qtbase-" --out "$qt\msvc2022_64" --cache "$tc\qt\_downloads"
+
+rustup target add wasm32-unknown-emscripten
+```
+
+`tools/fetch_qt.py` downloads the open-source Qt packages from Qt's public
+download server and checks each against its published SHA-256.
+
+## Build and run
+
+```powershell
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain          # build into build\wasm
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -Serve   # build, then serve on port 8080
+```
+
+Then open <http://localhost:8080/editor.html>. Setting the `WASM_TOOLCHAIN`
+environment variable makes `-Toolchain` unnecessary.
+
+Rust unit tests run natively: `cargo test` in `rust/editor_core`.
+
+## Licensing
+
+Qt for WebAssembly is available under GPL-3.0 or a commercial Qt license, so a
+distributed build of this app must be GPL-3.0 unless a commercial license is
+used. Scintilla and Lexilla have their own permissive license (see their
+`License.txt`).

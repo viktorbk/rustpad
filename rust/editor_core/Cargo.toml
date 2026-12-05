@@ -1,0 +1,18 @@
+[package]
+name = "editor_core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Editor logic that sits behind the Qt user interface"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"
+
+[profile.release]
+panic = "abort"
