@@ -155,6 +155,25 @@ only when the app is built with `EDITOR_TEST_HOOKS=ON`. The CMake option is off
 by default; `tools\build-wasm.ps1` turns it on for development builds. Build
 with `-NoTestHooks` for anything that is going to be published.
 
+## Publishing
+
+The app is published as static files to <https://rustpad.myrust.app>: Caddy on
+the `contabogit` server serves `/opt/rustpad` (site block in
+`deploy/Caddyfile.block`). There is no backend.
+
+```powershell
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -NoTestHooks -BuildDir build\publish
+bash deploy/deploy.sh      # in Git Bash: compresses the files and uploads them
+```
+
+The publishing build has its own folder, so the development build in
+`build\wasm`, which has the test hooks, stays as it is. `deploy.sh` stores
+Brotli and gzip copies next to the files and Caddy hands those out, which
+brings the 19 MB WebAssembly file down to a download of about 5 MB.
+
+The source is kept in the bare repository `contabogit:/srv/git/rustpad.git`.
+Pushing there does not deploy anything: the app cannot be built on the server.
+
 ## Licensing
 
 Qt for WebAssembly is available under GPL-3.0 or a commercial Qt license, so a

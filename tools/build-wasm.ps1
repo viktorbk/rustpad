@@ -10,13 +10,19 @@
     Leave out the hooks the end-to-end tests use to read the app's state
     (globalThis.editorTest). Use this for a build that is going to be published.
 
+.PARAMETER BuildDir
+    Folder to build into, relative to the repo unless absolute. A build for
+    publishing can have its own folder (build\publish), so the development build
+    in build\wasm stays as it is.
+
 .PARAMETER Serve
-    After a successful build, serve build/wasm on http://localhost:<Port>/editor.html.
+    After a successful build, serve the build folder on http://localhost:<Port>/editor.html.
 #>
 param(
     [string]$Toolchain = $env:WASM_TOOLCHAIN,
     [string]$QtVersion = "6.12.1",
     [string]$BuildType = "Release",
+    [string]$BuildDir = "build\wasm",
     [switch]$NoTestHooks,
     [switch]$Serve,
     [int]$Port = 8080
@@ -33,7 +39,7 @@ if (-not (Test-Path (Join-Path $Toolchain "emsdk"))) {
 $qtWasm = Join-Path $Toolchain "qt\$QtVersion\wasm_singlethread"
 $qtHost = Join-Path $Toolchain "qt\$QtVersion\msvc2022_64"
 $venvScripts = Join-Path $Toolchain "venv\Scripts"
-$buildDir = Join-Path $repo "build\wasm"
+$buildDir = if ([System.IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $repo $BuildDir }
 
 # Qt's toolchain file locates Emscripten through EMSDK. The variables are set
 # here instead of through emsdk_env.ps1, which writes a POSIX-style PATH (and so

@@ -1,0 +1,16 @@
+# Site block for /etc/caddy/Caddyfile on contabogit. After adding it:
+#   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+# Caddy issues the Let's Encrypt certificate itself once the DNS A record
+# (rustpad -> 84.46.241.200, proxied=false) exists.
+
+# rustpad.myrust.app — Notepad++-style text editor running in the browser as WebAssembly.
+# Static files in /opt/rustpad, no container; redeploy with deploy/deploy.sh in the repo.
+rustpad.myrust.app {
+	encode zstd gzip
+	root * /opt/rustpad
+	# files are replaced under the same name: make clients revalidate every time
+	header Cache-Control "no-cache"
+	file_server {
+		precompressed br gzip
+	}
+}
