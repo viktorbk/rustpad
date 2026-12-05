@@ -157,6 +157,7 @@ const SPECIAL_KEYS = {
     Backspace: { code: 'Backspace', keyCode: 8 },
     Delete: { code: 'Delete', keyCode: 46 },
     Escape: { code: 'Escape', keyCode: 27 },
+    Insert: { code: 'Insert', keyCode: 45 },
     Home: { code: 'Home', keyCode: 36 },
     End: { code: 'End', keyCode: 35 },
     PageUp: { code: 'PageUp', keyCode: 33 },
@@ -309,6 +310,21 @@ async function main() {
         });
         const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
         const eol = ['\r\n', '\r', '\n'][await sci('SCI_GETEOLMODE')];
+        const eolName = ['Windows (CR LF)', 'Macintosh (CR)', 'Unix (LF)'][await sci('SCI_GETEOLMODE')];
+        const statusBar = () => session.evaluate('editorTest.statusBar()');
+        // Checks the six status bar panels: document type, size, position, line endings, encoding, typing mode.
+        // The bar refreshes when the editor next repaints, so allow it a moment.
+        const checkStatusBar = async (name, size, position, typingMode = 'INS') => {
+            const expected = ['Normal text file', size, position, eolName, 'UTF-8', typingMode];
+            let actual = await statusBar();
+            for (let attempt = 0; attempt < 20 && !same(actual, expected); attempt++) {
+                await sleep(50);
+                actual = await statusBar();
+            }
+            check(`status bar: ${name}`, same(actual, expected), JSON.stringify(actual));
+        };
+
+        await checkStatusBar('empty document', 'length: 0    lines: 1', 'Ln: 1    Col: 1    Pos: 1');
 
         // Typing -----------------------------------------------------------------
         await input.type('abc');
@@ -320,6 +336,21 @@ async function main() {
         const typed = `Hello world${eol}æøå ÆØÅ`;
         check('typed text, Enter and æøå arrive in the document', (await text()) === typed, JSON.stringify(await text()));
         await screenshot('01-typed');
+
+        // Status bar: length and Pos count bytes (æøå ÆØÅ is 13), Col and Sel count characters.
+        const typedBytes = 11 + eol.length + 13;
+        await checkStatusBar('after typing two lines', `length: ${typedBytes}    lines: 2`, `Ln: 2    Col: 8    Pos: ${typedBytes + 1}`);
+        await input.press('a', { ctrl: true });
+        // Select All leaves the caret at the start of the document, as in Notepad++.
+        await checkStatusBar('everything selected', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 1    Sel: 19 | 2');
+        await input.press('Home', { ctrl: true });
+        for (let step = 0; step < 5; step++) await input.press('ArrowRight', { shift: true });
+        await checkStatusBar('five characters selected', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 6    Sel: 5 | 1');
+        await input.press('Insert');
+        await checkStatusBar('Insert switches to overtype', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 6    Sel: 5 | 1', 'OVR');
+        await input.press('Insert');
+        await checkStatusBar('Insert switches back', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 6    Sel: 5 | 1');
+        await input.press('End', { ctrl: true });
 
         // Simulated dead key: Chrome reports the accent as key "Dead", then the composed letter.
         await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 });
@@ -459,6 +490,10 @@ async function main() {
             await input.press('v', { ctrl: true }, ['paste']);
             await sleep(500);
             check('pasting 300 lines gives 300 lines', (await sci('SCI_GETLINECOUNT')) === 300, String(await sci('SCI_GETLINECOUNT')));
+            const pastedLength = await sci('SCI_GETLENGTH');
+            const grouped = (value) => value.toLocaleString('en-US');
+            await checkStatusBar('large numbers get thousands separators',
+                `length: ${grouped(pastedLength)}    lines: 300`, `Ln: 300    Col: 9    Pos: ${grouped(pastedLength + 1)}`);
             await input.press('Home', { ctrl: true });
             check('keys still work after pasting (Ctrl+Home)',
                 (await caret()) === 0 && (await sci('SCI_GETFIRSTVISIBLELINE')) === 0,
@@ -483,6 +518,9 @@ async function main() {
         await setViewport(600, 400);
         const linesAfter = await sci('SCI_LINESONSCREEN');
         check('the editor follows the window size', linesAfter < linesBefore, `${linesBefore} -> ${linesAfter}`);
+        const windowRight = await session.evaluate(`Math.max(...[...document.querySelector('#qt-shadow-container')
+            .shadowRoot.querySelectorAll('canvas')].map((canvas) => canvas.getBoundingClientRect().right))`);
+        check('the status bar does not force the window wider than a narrow browser window', windowRight <= 600, String(windowRight));
         await screenshot('05-resized-600x400');
 
         // High-DPI: the same CSS position must hit the same text at any display scale.

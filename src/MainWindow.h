@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 
+class EditorStatusBar;
 class EditorWidget;
 
 class MainWindow : public QMainWindow
@@ -13,6 +14,8 @@ public:
 
 private:
     void configureEditor();
+    void refreshStatusBar();
 
     EditorWidget *m_editor = nullptr;
+    EditorStatusBar *m_statusBar = nullptr;
 };

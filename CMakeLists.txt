@@ -16,6 +16,10 @@ include(cmake/RustCore.cmake)
 
 qt_add_executable(editor
     src/main.cpp
+    src/EditorStatus.cpp
+    src/EditorStatus.h
+    src/EditorStatusBar.cpp
+    src/EditorStatusBar.h
     src/EditorWidget.cpp
     src/EditorWidget.h
     src/MainWindow.cpp

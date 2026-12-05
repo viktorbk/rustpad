@@ -1,21 +1,14 @@
 #include "MainWindow.h"
 
+#include "EditorStatus.h"
+#include "EditorStatusBar.h"
 #include "EditorWidget.h"
-#include "editor_core/src/lib.rs.h"
 
 #ifdef EDITOR_TEST_HOOKS
 #include "TestHooks.h"
 #endif
 
-#include <ILexer.h> // must precede Lexilla.h, which uses Scintilla::ILexer5
-#include <Lexilla.h>
 #include <Scintilla.h>
-
-#include <QLabel>
-#include <QStatusBar>
-
-// Defined by the statically linked Lexilla; its header only declares CreateLexer.
-extern "C" int LEXILLA_CALL GetLexerCount();
 
 namespace {
 
@@ -28,28 +21,24 @@ constexpr int kLineNumberMargin = 0;
 constexpr int kLineNumberForeground = 0x808080;
 constexpr int kLineNumberBackground = 0xE4E4E4;
 
-QString toQString(const rust::String &text)
-{
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
-}
-
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_editor(new EditorWidget(this))
+    , m_statusBar(new EditorStatusBar(this))
 {
     setWindowTitle(QStringLiteral("Editor"));
     setCentralWidget(m_editor);
+    setStatusBar(m_statusBar);
     configureEditor();
 
-    // Placeholder until the real status bar: the text comes from the Rust
-    // core, which gets the lexer count from Lexilla through C++.
-    const rust::String banner = editor_core::core_banner(GetLexerCount());
-    statusBar()->addPermanentWidget(new QLabel(toQString(banner), this));
+    // Scintilla reports every change of content, caret or selection here.
+    connect(m_editor, &ScintillaEditBase::updateUi, this, [this] { refreshStatusBar(); });
+    refreshStatusBar();
 
 #ifdef EDITOR_TEST_HOOKS
-    test_hooks::install(m_editor);
+    test_hooks::install(m_editor, m_statusBar);
 #endif
 
     m_editor->setFocus();
@@ -81,4 +70,9 @@ void MainWindow::configureEditor()
     m_editor->send(SCI_USEPOPUP, SC_POPUP_NEVER);
     m_editor->send(SCI_SETDRAGDROPENABLED, 0);
 #endif
+}
+
+void MainWindow::refreshStatusBar()
+{
+    m_statusBar->showTexts(statusBarTexts(*m_editor));
 }

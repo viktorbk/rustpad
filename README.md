@@ -11,11 +11,17 @@ A Notepad++-style text editor that runs in the browser as WebAssembly.
 
 ## Status
 
-Step 1 (small text editor): one editor filling the window, with typing,
-keyboard navigation and selection, mouse selection, undo/redo, clipboard,
-line numbers, resizing and high-DPI rendering. No files, tabs, menus or syntax
-highlighting yet. The status bar text is a placeholder that comes from the Rust
-core.
+A small text editor: one editor filling the window, with typing, keyboard
+navigation and selection, mouse selection, undo/redo, clipboard, line numbers,
+resizing and high-DPI rendering. No files, tabs, menus or syntax highlighting
+yet.
+
+Status bar with Notepad++'s six panels: document type, length and line count,
+caret line/column with position or selection size, line endings, encoding and
+INS/OVR. The texts and counting rules live in the Rust core
+(`rust/editor_core/src/status_bar.rs`). Document type and encoding are fixed
+("Normal text file", "UTF-8") until languages and encodings exist, and the
+panels are display-only.
 
 Browser-specific behaviour worth knowing:
 
