@@ -1,4 +1,5 @@
 /build/
+/tests/e2e/out/
 target/
 __pycache__/
 aqtinstall.log

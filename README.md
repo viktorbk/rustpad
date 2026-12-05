@@ -11,8 +11,20 @@ A Notepad++-style text editor that runs in the browser as WebAssembly.
 
 ## Status
 
-Step 0 (toolchain proof): a main window with the Scintilla editor and a status
-bar text that comes from the Rust core.
+Step 1 (small text editor): one editor filling the window, with typing,
+keyboard navigation and selection, mouse selection, undo/redo, clipboard,
+line numbers, resizing and high-DPI rendering. No files, tabs, menus or syntax
+highlighting yet. The status bar text is a placeholder that comes from the Rust
+core.
+
+Browser-specific behaviour worth knowing:
+
+- Scintilla's built-in right-click menu and its drag-and-drop of selected text
+  are switched off: both block in a nested event loop, which Qt for WebAssembly
+  cannot run without Asyncify.
+- While the editor has focus, shortcuts it handles (for example Ctrl+D, Ctrl+L,
+  Ctrl+U, Tab) are kept from the browser; keys it does not handle still reach
+  the browser. Ctrl+N, Ctrl+T and Ctrl+W always belong to the browser.
 
 ## Toolchain (one-time setup, Windows)
 
@@ -60,7 +72,22 @@ tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -Serve   # build, then se
 Then open <http://localhost:8080/editor.html>. Setting the `WASM_TOOLCHAIN`
 environment variable makes `-Toolchain` unnecessary.
 
-Rust unit tests run natively: `cargo test` in `rust/editor_core`.
+## Tests
+
+```powershell
+node tests\e2e\run.mjs          # end-to-end tests against build\wasm
+cargo test                      # Rust unit tests, run natively in rust\editor_core
+```
+
+The end-to-end tests start their own local server, open the built app in
+headless Chrome and drive it with real keyboard and mouse input over the
+DevTools Protocol. They need Node 22 or later and an installed Chrome, and no
+npm packages. Headless Chrome keeps its own clipboard, so the copy and paste
+tests do not touch the system clipboard. Screenshots go to `tests\e2e\out`.
+
+The tests read the editor's state through `globalThis.editorTest`, which the
+app exposes when built with `EDITOR_TEST_HOOKS=ON` (the default; turn it off
+for a release build).
 
 ## Licensing
 

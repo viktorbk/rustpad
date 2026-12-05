@@ -1,10 +1,23 @@
 #include "MainWindow.h"
 
+#ifdef Q_OS_WASM
+#include "WasmBrowser.h"
+#endif
+
 #include <QApplication>
+#include <QStyleHints>
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+
+#ifdef Q_OS_WASM
+    wasm_browser::trackKeyEvents();
+#endif
+
+    // The editor is styled light for now, so Qt's own controls (scroll bars,
+    // status bar) are kept light too instead of following a dark browser.
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
 
     MainWindow window;
 #ifdef Q_OS_WASM

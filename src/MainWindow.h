@@ -2,7 +2,7 @@
 
 #include <QMainWindow>
 
-class ScintillaEditBase;
+class EditorWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -14,5 +14,5 @@ public:
 private:
     void configureEditor();
 
-    ScintillaEditBase *m_editor = nullptr;
+    EditorWidget *m_editor = nullptr;
 };
