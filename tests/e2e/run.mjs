@@ -11,7 +11,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -40,14 +40,18 @@ const MIME = {
 
 function startServer() {
     const server = createServer(async (request, response) => {
+        // Only regular files inside the build folder are served.
         const name = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).replace(/^\/+/, '');
-        const file = path.join(buildDir, name);
-        if (!file.startsWith(buildDir) || !existsSync(file)) {
+        const file = path.resolve(buildDir, name);
+        const insideBuildDir = file.startsWith(buildDir + path.sep);
+        const stats = insideBuildDir ? await stat(file).catch(() => null) : null;
+        const body = stats?.isFile() ? await readFile(file).catch(() => null) : null;
+        if (!body) {
             response.writeHead(404).end();
             return;
         }
         response.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream' });
-        response.end(await readFile(file));
+        response.end(body);
     });
     return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
@@ -112,6 +116,13 @@ class Session {
 
     constructor(socket) {
         this.#socket = socket;
+        // If Chrome goes away, fail the calls still waiting instead of hanging.
+        const failPending = (reason) => {
+            for (const call of this.#pending.values()) call.reject(new Error(`${call.method}: ${reason}`));
+            this.#pending.clear();
+        };
+        socket.addEventListener('close', () => failPending('the connection to Chrome closed'));
+        socket.addEventListener('error', () => failPending('the connection to Chrome failed'));
         socket.addEventListener('message', (event) => {
             const message = JSON.parse(event.data);
             if (message.id) {
@@ -247,9 +258,18 @@ function loadScintillaConstants() {
     return constants;
 }
 
+// Command ids by name, e.g. CMD.IDM_FILE_NEW.
+function loadCommandIds() {
+    const header = readFileSync(path.join(repoRoot, 'src', 'generated', 'CommandIds.h'), 'utf8');
+    const ids = {};
+    for (const [, name, value] of header.matchAll(/^inline constexpr int (\w+) = (\d+);$/gm)) ids[name] = Number(value);
+    return ids;
+}
+
 async function main() {
     if (!existsSync(path.join(buildDir, 'editor.wasm'))) throw new Error(`No build found in ${buildDir}`);
     const SCI = loadScintillaConstants();
+    const CMD = loadCommandIds();
     await mkdir(outDir, { recursive: true });
 
     const server = await startServer();
@@ -282,20 +302,34 @@ async function main() {
             await writeFile(path.join(outDir, `${name}.png`), Buffer.from(data, 'base64'));
         };
 
+        // Loads the app and waits for its test hooks. A page that is being
+        // replaced loses its hooks first, so the wait cannot be met by it.
+        const loadApp = async () => {
+            await session.evaluate('delete globalThis.editorTest').catch(() => {});
+            await session.send('Page.navigate', { url: `${origin}/editor.html` });
+            for (let attempt = 0; attempt < 300; attempt++) {
+                await sleep(200);
+                if (await session.evaluate("typeof globalThis.editorTest === 'object'").catch(() => false)) {
+                    await sleep(500);
+                    return true;
+                }
+            }
+            return false;
+        };
+
         await setViewport(1000, 700);
-        await session.send('Page.navigate', { url: `${origin}/editor.html` });
-        let ready = false;
-        for (let attempt = 0; attempt < 300 && !ready; attempt++) {
-            await sleep(200);
-            ready = await session.evaluate("typeof globalThis.editorTest === 'object'").catch(() => false);
-        }
+        const ready = await loadApp();
         check('app starts and exposes the test hooks', ready);
-        if (!ready) throw new Error('app did not start');
-        await sleep(500);
+        if (!ready) throw new Error('the app did not start with test hooks; build it with tools/build-wasm.ps1 (without -NoTestHooks)');
 
         const input = makeInput(session);
+        // Looks a constant up by name and fails loudly on a misspelt one.
+        const constant = (table, name) => {
+            if (!(name in table)) throw new Error(`unknown constant ${name}`);
+            return table[name];
+        };
         const sci = (message, wParam = 0, lParam = 0) =>
-            session.evaluate(`editorTest.send(${SCI[message]}, ${wParam}, ${lParam})`);
+            session.evaluate(`editorTest.send(${constant(SCI, message)}, ${wParam}, ${lParam})`);
         const text = () => session.evaluate('editorTest.text()');
         const selection = async () => [await sci('SCI_GETSELECTIONSTART'), await sci('SCI_GETSELECTIONEND')];
         const caret = () => sci('SCI_GETCURRENTPOS');
@@ -303,12 +337,41 @@ async function main() {
             await sci('SCI_CLEARALL');
             await sci('SCI_EMPTYUNDOBUFFER');
         };
+        // [x, y, width, height] of a part of the window in page coordinates (see TestHooks.h), or null.
+        const rect = (what) => session.evaluate(`editorTest.rect(${JSON.stringify(what)})`);
+        const clickOn = async (what, options) => {
+            const area = await rect(what);
+            if (!area) throw new Error(`nothing on screen to click for "${what}"`);
+            await input.click(area[0] + area[2] / 2, area[1] + area[3] / 2, options);
+            await sleep(150);
+        };
         // Page coordinates of the middle of the character cell that starts at `position`.
-        const pointAt = async (position, offsetX = 1) => ({
-            x: (await sci('SCI_POINTXFROMPOSITION', 0, position)) + offsetX,
-            y: (await sci('SCI_POINTYFROMPOSITION', 0, position)) + (await sci('SCI_TEXTHEIGHT')) / 2,
-        });
+        const pointAt = async (position, offsetX = 1) => {
+            const [editorX, editorY] = await rect('editor');
+            return {
+                x: editorX + (await sci('SCI_POINTXFROMPOSITION', 0, position)) + offsetX,
+                y: editorY + (await sci('SCI_POINTYFROMPOSITION', 0, position)) + (await sci('SCI_TEXTHEIGHT')) / 2,
+            };
+        };
         const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+        // Waits until `probe` returns something truthy (the app updates some state asynchronously).
+        const until = async (probe) => {
+            for (let attempt = 0; attempt < 30; attempt++) {
+                const value = await probe();
+                if (value) return value;
+                await sleep(50);
+            }
+            return probe();
+        };
+        const tabs = () => session.evaluate('editorTest.tabs()');
+        const titles = async () => (await tabs()).tabs.map((tab) => tab.title);
+        const command = (name) => session.evaluate(`editorTest.command(${constant(CMD, name)})`);
+        const trigger = async (name) => {
+            const ran = await session.evaluate(`editorTest.trigger(${constant(CMD, name)})`);
+            await sleep(150);
+            return ran;
+        };
+        const popupItems = () => session.evaluate('editorTest.popupItems()');
         const eol = ['\r\n', '\r', '\n'][await sci('SCI_GETEOLMODE')];
         const eolName = ['Windows (CR LF)', 'Macintosh (CR)', 'Unix (LF)'][await sci('SCI_GETEOLMODE')];
         const statusBar = () => session.evaluate('editorTest.statusBar()');
@@ -325,6 +388,9 @@ async function main() {
         };
 
         await checkStatusBar('empty document', 'length: 0    lines: 1', 'Ln: 1    Col: 1    Pos: 1');
+        const initialTabs = await tabs();
+        check('starts with one unchanged document called "new 1"',
+            initialTabs.current === 0 && same(initialTabs.tabs, [{ modified: false, title: 'new 1' }]), JSON.stringify(initialTabs));
 
         // Typing -----------------------------------------------------------------
         await input.type('abc');
@@ -380,7 +446,6 @@ async function main() {
         check('Shift+ArrowRight extends the selection', same(await selection(), [0, 5]), String(await selection()));
         await input.press('End', { shift: true });
         check('Shift+End selects to the end of the line', same(await selection(), [0, 11]), String(await selection()));
-        await input.press('ArrowRight', { ctrl: true });
         await input.press('Home', { ctrl: true });
         await input.press('ArrowRight', { ctrl: true });
         check('Ctrl+ArrowRight moves by word', (await caret()) === 6, String(await caret()));
@@ -441,10 +506,17 @@ async function main() {
         // name, while keys the editor does not use stay with the browser.
         await session.evaluate(`window.addEventListener('keydown', (event) =>
             setTimeout(() => { globalThis.lastKeyDefaultCancelled = event.defaultPrevented; }, 0), true)`);
-        const browserDefaultCancelled = async (key, mods) => {
-            await input.press(key, mods);
-            await sleep(50);
-            return session.evaluate('globalThis.lastKeyDefaultCancelled');
+        // Cleared first and then awaited, so a key press that never arrives is
+        // reported as undefined instead of repeating the previous answer.
+        const browserDefaultCancelled = async (key, mods, commands) => {
+            await session.evaluate('globalThis.lastKeyDefaultCancelled = undefined');
+            await input.press(key, mods, commands);
+            for (let attempt = 0; attempt < 30; attempt++) {
+                const cancelled = await session.evaluate('globalThis.lastKeyDefaultCancelled');
+                if (cancelled !== undefined) return cancelled;
+                await sleep(50);
+            }
+            return undefined;
         };
         await reset();
         await input.type('abc');
@@ -458,6 +530,202 @@ async function main() {
             (await browserDefaultCancelled('s', { ctrl: true })) === false);
         check('plain typing is left to the browser input handling',
             (await browserDefaultCancelled('x', {})) === false);
+        check('Alt+Home (start of display line) does not send the browser to its home page',
+            (await browserDefaultCancelled('Home', { alt: true })) === true);
+        check('Shift+Arrow selection is left to the browser input handling',
+            (await browserDefaultCancelled('ArrowLeft', { shift: true })) === false);
+
+        // Tabs --------------------------------------------------------------------
+        const pageTitle = () => session.evaluate('document.title');
+        const undoAll = async () => {
+            for (let step = 0; step < 20 && (await sci('SCI_CANUNDO')); step++) await input.press('z', { ctrl: true });
+        };
+        await reset();
+        await input.type('first');
+        check('typing marks the tab as changed', (await until(async () => (await tabs()).tabs[0].modified)) === true);
+        check('the browser tab title names the document, with a star while it has changes',
+            (await until(async () => (await pageTitle()) === '*new 1 - Editor')) === true, await pageTitle());
+
+        await clickOn(`tool:${CMD.IDM_FILE_NEW}`);
+        check('the New toolbar button opens "new 2" and shows it',
+            same(await titles(), ['new 1', 'new 2']) && (await tabs()).current === 1 && (await text()) === '',
+            JSON.stringify(await tabs()));
+        await input.type('second');
+        check('typing goes into the new document straight away', (await text()) === 'second', JSON.stringify(await text()));
+        await checkStatusBar('follows the document that is shown', 'length: 6    lines: 1', 'Ln: 1    Col: 7    Pos: 7');
+
+        await clickOn('tab:0');
+        check('clicking a tab shows that document with its text and caret',
+            (await tabs()).current === 0 && (await text()) === 'first' && (await caret()) === 5,
+            `${JSON.stringify(await text())} caret ${await caret()}`);
+        await input.type('!');
+        check('typing works right after clicking a tab', (await text()) === 'first!', JSON.stringify(await text()));
+        await clickOn('tab:1');
+        await undoAll();
+        const secondAfterUndo = await text();
+        await clickOn('tab:0');
+        check('each document has its own undo history', secondAfterUndo === '' && (await text()) === 'first!',
+            `${JSON.stringify(secondAfterUndo)} / ${JSON.stringify(await text())}`);
+        check('undoing every change marks the tab as unchanged again',
+            same((await tabs()).tabs.map((tab) => tab.modified), [true, false]), JSON.stringify(await tabs()));
+
+        // Menu bar ----------------------------------------------------------------
+        await clickOn('menu:File');
+        const fileItems = await popupItems();
+        check('the File menu opens with Notepad++\'s entries',
+            fileItems[0] === '&New\tCtrl+Alt+N' && fileItems.includes('&Save\tCtrl+S') && fileItems.includes('Clos&e All\tCtrl+Alt+Shift+W'),
+            JSON.stringify(fileItems.slice(0, 6)));
+        await screenshot('08-file-menu');
+        await clickOn(`item:${CMD.IDM_FILE_NEW}`);
+        check('File > New opens "new 3"', same(await titles(), ['new 1', 'new 2', 'new 3']) && (await tabs()).current === 2,
+            JSON.stringify(await tabs()));
+        await input.type('third');
+        check('typing works right after using the menu', (await text()) === 'third', JSON.stringify(await text()));
+        check('commands that are not built yet are greyed out',
+            (await command('IDM_FILE_OPEN')).enabled === false && (await command('IDM_SEARCH_FIND')).enabled === false
+            && (await trigger('IDM_FILE_OPEN')) === false);
+
+        const newKeyCancelled = await browserDefaultCancelled('n', { ctrl: true, alt: true });
+        check('Ctrl+Alt+N opens a new document and is kept from the browser',
+            same(await titles(), ['new 1', 'new 2', 'new 3', 'new 4']) && newKeyCancelled === true,
+            `${await titles()} cancelled ${newKeyCancelled}`);
+        await input.press('PageUp', { ctrl: true, alt: true });
+        const afterPrevious = (await tabs()).current;
+        await input.press('PageDown', { ctrl: true, alt: true });
+        check('Ctrl+Alt+Page up and Page down switch tabs', afterPrevious === 2 && (await tabs()).current === 3,
+            `${afterPrevious} then ${(await tabs()).current}`);
+
+        await clickOn('menu:Window');
+        const windowItems = await popupItems();
+        check('the Window menu lists the open documents',
+            same(windowItems.slice(-4), ['&1: new 1', '&2: new 2', '&3: new 3', '&4: new 4']), JSON.stringify(windowItems));
+        await input.press('Escape');
+        check('Escape closes the menu', (await until(async () => (await rect('popup')) === null)) === true);
+
+        // Buttons at the right end of the menu bar ----------------------------------
+        await clickOn('button:new');
+        check('the + button opens a new document', (await titles()).length === 5 && (await tabs()).current === 4);
+        await clickOn('button:list');
+        const listed = await popupItems();
+        const listArea = await rect('popup');
+        check('the list button shows the open documents', same(listed, ['new 1', 'new 2', 'new 3', 'new 4', 'new 5']), JSON.stringify(listed));
+        // Entries have equal height, so the second one is a quarter-plus down a five-entry list.
+        await input.click(listArea[0] + listArea[2] / 2, listArea[1] + listArea[3] * 0.3);
+        await sleep(200);
+        check('choosing a document from the list shows it', (await tabs()).current === 1, String((await tabs()).current));
+        await clickOn('button:close');
+        check('the close button at the end of the menu bar closes the current document',
+            same(await titles(), ['new 1', 'new 3', 'new 4', 'new 5']), String(await titles()));
+
+        // Closing --------------------------------------------------------------------
+        await clickOn('tab:1'); // "new 3", which has text
+        await clickOn('tabclose:1');
+        check('closing a changed document asks first',
+            (await until(async () => (await rect('dialogbutton:Discard')) !== null)) === true && (await titles()).length === 4);
+        await screenshot('09-close-question');
+        await clickOn('dialogbutton:Cancel');
+        check('Cancel keeps the document', (await titles()).length === 4 && (await text()) === 'third', String(await titles()));
+        await clickOn('tabclose:1');
+        await until(async () => (await rect('dialogbutton:Discard')) !== null);
+        await clickOn('dialogbutton:Discard');
+        check('Discard closes it', (await until(async () => (await titles()).length === 3)) === true
+            && same(await titles(), ['new 1', 'new 4', 'new 5']), String(await titles()));
+        await input.type('after dialog');
+        check('typing works right after the question', (await text()) === 'after dialog', JSON.stringify(await text()));
+        await undoAll();
+        await clickOn(`tabclose:${(await tabs()).current}`);
+        check('an unchanged document closes without a question',
+            same(await titles(), ['new 1', 'new 5']) && (await rect('dialogbutton:Discard')) === null, String(await titles()));
+        await trigger('IDM_FILE_NEW');
+        check('a new document takes the lowest free number', same(await titles(), ['new 1', 'new 5', 'new 2']), String(await titles()));
+
+        await trigger('IDM_FILE_NEW');
+        await clickOn('tab:1');
+        check('Close All to the Right closes the tabs after the current one',
+            (await trigger('IDM_FILE_CLOSEALL_TORIGHT')) === true && same(await titles(), ['new 1', 'new 5']), String(await titles()));
+        await trigger('IDM_FILE_CLOSEALL_TOLEFT');
+        await until(async () => (await rect('dialogbutton:Discard')) !== null);
+        await clickOn('dialogbutton:Discard');
+        check('Close All to the Left closes the tabs before it, asking about the changed one',
+            (await until(async () => (await titles()).length === 1)) === true && same(await titles(), ['new 5']), String(await titles()));
+        await trigger('IDM_FILE_CLOSE');
+        const afterLastClose = await tabs();
+        check('closing the last document leaves a fresh "new 1"',
+            same(afterLastClose.tabs, [{ modified: false, title: 'new 1' }]) && (await text()) === '', JSON.stringify(afterLastClose));
+
+        // Edit and View commands through the toolbar and menus -------------------------
+        const enabled = async (...names) => Promise.all(names.map(async (name) => (await command(name)).enabled));
+        check('Undo, Redo, Cut and Copy are greyed out in a fresh document',
+            same(await enabled('IDM_EDIT_UNDO', 'IDM_EDIT_REDO', 'IDM_EDIT_CUT', 'IDM_EDIT_COPY'), [false, false, false, false]));
+        await input.type('alpha beta');
+        await input.press('Home', { ctrl: true });
+        for (let step = 0; step < 5; step++) await input.press('ArrowRight', { shift: true });
+        check('Undo, Cut and Copy become available with text and a selection',
+            (await until(async () => same(await enabled('IDM_EDIT_UNDO', 'IDM_EDIT_CUT', 'IDM_EDIT_COPY'), [true, true, true]))) === true);
+        if (clipboardTests) {
+            const clipboardText = () => session.evaluate('navigator.clipboard.readText()');
+            await clickOn(`tool:${CMD.IDM_EDIT_COPY}`);
+            check('the Copy toolbar button copies the selection',
+                (await until(async () => (await clipboardText()) === 'alpha')) === true, JSON.stringify(await clipboardText()));
+            await input.press('End', { ctrl: true });
+            await session.evaluate("navigator.clipboard.writeText(' gamma')");
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            check('the Paste toolbar button pastes text copied outside the app',
+                (await until(async () => (await text()) === 'alpha beta gamma')) === true, JSON.stringify(await text()));
+            await input.type('!');
+            check('typing works right after pasting from the toolbar', (await text()) === 'alpha beta gamma!', JSON.stringify(await text()));
+        }
+        await trigger('IDM_EDIT_SELECTALL');
+        await trigger('IDM_EDIT_DELETE');
+        check('Edit > Select All and Delete empty the document', (await text()) === '');
+        await clickOn(`tool:${CMD.IDM_EDIT_UNDO}`);
+        check('the Undo toolbar button brings the text back', (await text()).startsWith('alpha beta'), JSON.stringify(await text()));
+        await clickOn(`tool:${CMD.IDM_EDIT_REDO}`);
+        check('the Redo toolbar button removes it again', (await text()) === '', JSON.stringify(await text()));
+
+        await clickOn(`tool:${CMD.IDM_VIEW_WRAP}`);
+        const wrapOn = (await sci('SCI_GETWRAPMODE')) !== 0 && (await command('IDM_VIEW_WRAP')).checked;
+        await clickOn(`tool:${CMD.IDM_VIEW_WRAP}`);
+        check('the Word wrap toolbar button switches wrapping on and off',
+            wrapOn && (await sci('SCI_GETWRAPMODE')) === 0 && !(await command('IDM_VIEW_WRAP')).checked);
+        await trigger('IDM_VIEW_ALL_CHARACTERS');
+        const allCharsOn = (await sci('SCI_GETVIEWWS')) !== 0 && (await sci('SCI_GETVIEWEOL')) !== 0;
+        await trigger('IDM_VIEW_ALL_CHARACTERS');
+        check('Show All Characters switches on and off', allCharsOn && (await sci('SCI_GETVIEWWS')) === 0 && (await sci('SCI_GETVIEWEOL')) === 0);
+        await trigger('IDM_VIEW_INDENT_GUIDE');
+        const guidesOn = (await sci('SCI_GETINDENTATIONGUIDES')) !== 0;
+        await trigger('IDM_VIEW_INDENT_GUIDE');
+        check('Show Indent Guide switches on and off', guidesOn && (await sci('SCI_GETINDENTATIONGUIDES')) === 0);
+        await clickOn(`tool:${CMD.IDM_VIEW_ZOOMIN}`);
+        const zoomedIn = await sci('SCI_GETZOOM');
+        await trigger('IDM_VIEW_ZOOMRESTORE');
+        check('Zoom In and Restore Default Zoom change the text size', zoomedIn === 1 && (await sci('SCI_GETZOOM')) === 0, String(zoomedIn));
+
+        await clickOn('menu:?');
+        await clickOn(`item:${CMD.IDM_ABOUT}`);
+        check('? > About opens a dialog', (await until(async () => (await rect('dialogbutton:OK')) !== null)) === true);
+        await screenshot('10-about');
+        await clickOn('dialogbutton:OK');
+        await until(async () => (await rect('dialogbutton:OK')) === null);
+        await undoAll();
+        await reset();
+        await input.type('ok');
+        check('typing works right after closing the About dialog', (await text()) === 'ok', JSON.stringify(await text()));
+
+        // Many tabs ------------------------------------------------------------------
+        for (let extra = 0; extra < 30; extra++) await session.evaluate(`editorTest.trigger(${CMD.IDM_FILE_NEW})`);
+        await sleep(400);
+        const manyTabs = await tabs();
+        const currentTabArea = await rect(`tab:${manyTabs.current}`);
+        check('31 documents can be open, and the current tab is scrolled into view',
+            manyTabs.tabs.length === 31 && manyTabs.current === 30 && currentTabArea[0] >= 0 && currentTabArea[0] + currentTabArea[2] <= 1000,
+            `${manyTabs.tabs.length} tabs, current ${manyTabs.current}, at ${currentTabArea}`);
+        await screenshot('11-many-tabs');
+        await trigger('IDM_FILE_CLOSEALL');
+        if (await until(async () => (await rect('dialogbutton:Discard')) !== null)) await clickOn('dialogbutton:Discard');
+        check('Close All leaves one fresh document',
+            (await until(async () => (await titles()).length === 1)) === true && same((await tabs()).tabs, [{ modified: false, title: 'new 1' }]),
+            JSON.stringify(await tabs()));
 
         // Clipboard (headless Chrome has its own clipboard, separate from the system's)
         if (clipboardTests) {
@@ -483,6 +751,23 @@ async function main() {
             await sleep(300);
             check('Ctrl+V pastes text copied outside the app', (await text()) === 'copy me from outside', JSON.stringify(await text()));
 
+            // The older clipboard keys. The browser acts on them too, so they must not act twice.
+            await reset();
+            await input.type('old keys');
+            await input.press('a', { ctrl: true });
+            await session.evaluate("navigator.clipboard.writeText('')");
+            const ctrlInsertCancelled = await browserDefaultCancelled('Insert', { ctrl: true }, ['copy']);
+            check('Ctrl+Insert copies', (await until(async () => (await clipboardText()) === 'old keys')) === true && ctrlInsertCancelled === false,
+                `${JSON.stringify(await clipboardText())}, default cancelled: ${ctrlInsertCancelled}`);
+            await session.evaluate("navigator.clipboard.writeText('')");
+            await input.press('Delete', { shift: true }, ['cut']);
+            check('Shift+Delete cuts', (await until(async () => (await clipboardText()) === 'old keys')) === true && (await text()) === '',
+                `${JSON.stringify(await text())} / ${JSON.stringify(await clipboardText())}`);
+            await session.evaluate("navigator.clipboard.writeText('fresh')");
+            await input.press('Insert', { shift: true }, ['paste']);
+            await sleep(400);
+            check('Shift+Insert pastes the current clipboard text once', (await text()) === 'fresh', JSON.stringify(await text()));
+
             // Scrolling needs a long document; pasting is the quick way to get one.
             const manyLines = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`).join('\n');
             await reset();
@@ -506,6 +791,22 @@ async function main() {
             const lineAfterPageDown = await sci('SCI_LINEFROMPOSITION', await caret());
             check('PageDown moves the caret a page down', lineAfterPageDown > 5 && lineAfterPageDown < 100, String(lineAfterPageDown));
             await screenshot('03-scrolled');
+
+            // The line-number margin has to widen for five-digit line numbers.
+            const marginBefore = await sci('SCI_GETMARGINWIDTHN', 0);
+            await reset();
+            await session.evaluate(`navigator.clipboard.writeText(${JSON.stringify('x\n'.repeat(12000))})`);
+            await input.press('v', { ctrl: true }, ['paste']);
+            const marginWide = await until(async () => {
+                const width = await sci('SCI_GETMARGINWIDTHN', 0);
+                return width > marginBefore ? width : 0;
+            });
+            await screenshot('04-twelve-thousand-lines');
+            await reset();
+            await input.type('x');
+            check('the line-number margin widens past 9,999 lines and narrows again',
+                marginWide > marginBefore && (await until(async () => (await sci('SCI_GETMARGINWIDTHN', 0)) === marginBefore)) === true,
+                `${marginBefore} -> ${marginWide} -> ${await sci('SCI_GETMARGINWIDTHN', 0)}`);
         } else {
             note('clipboard and scrolling tests skipped (--no-clipboard)');
         }
@@ -518,9 +819,14 @@ async function main() {
         await setViewport(600, 400);
         const linesAfter = await sci('SCI_LINESONSCREEN');
         check('the editor follows the window size', linesAfter < linesBefore, `${linesBefore} -> ${linesAfter}`);
-        const windowRight = await session.evaluate(`Math.max(...[...document.querySelector('#qt-shadow-container')
-            .shadowRoot.querySelectorAll('canvas')].map((canvas) => canvas.getBoundingClientRect().right))`);
-        check('the status bar does not force the window wider than a narrow browser window', windowRight <= 600, String(windowRight));
+        const canvasRights = await session.evaluate(`[...document.querySelector('#qt-shadow-container')
+            .shadowRoot.querySelectorAll('canvas')].map((canvas) => canvas.getBoundingClientRect().right)`);
+        check('the status bar does not force the window wider than a narrow browser window',
+            canvasRights.length > 0 && Math.max(...canvasRights) <= 600, JSON.stringify(canvasRights));
+        const narrowPanels = (await session.evaluate('editorTest.statusBarPanels()')).slice(1);
+        check('in a 600 pixel wide window every status bar text still shows in full',
+            narrowPanels.length === 5 && narrowPanels.every((panel) => panel.width >= panel.neededWidth && panel.width > 0),
+            JSON.stringify(narrowPanels));
         await screenshot('05-resized-600x400');
 
         // High-DPI: the same CSS position must hit the same text at any display scale.
@@ -540,13 +846,7 @@ async function main() {
         // Scale set before the app starts, as on a high-DPI screen.
         for (const scale of [2, 1.5, 1.25]) {
             await setViewport(1000, 700, scale);
-            await session.send('Page.navigate', { url: `${origin}/editor.html` });
-            let reloaded = false;
-            for (let attempt = 0; attempt < 300 && !reloaded; attempt++) {
-                await sleep(200);
-                reloaded = await session.evaluate("typeof globalThis.editorTest === 'object'").catch(() => false);
-            }
-            await sleep(500);
+            await loadApp();
             await input.type('Hello world');
             await input.click(cssPoint.x, cssPoint.y, { count: 2 });
             check(`started at ${scale}x display scale: typing works and a double-click hits the right word`,

@@ -6,6 +6,10 @@
     Folder holding emsdk/, qt/<version>/ and venv/ (see README.md).
     Defaults to $env:WASM_TOOLCHAIN, then to a "toolchain" folder next to the repo.
 
+.PARAMETER NoTestHooks
+    Leave out the hooks the end-to-end tests use to read the app's state
+    (globalThis.editorTest). Use this for a build that is going to be published.
+
 .PARAMETER Serve
     After a successful build, serve build/wasm on http://localhost:<Port>/editor.html.
 #>
@@ -13,6 +17,7 @@ param(
     [string]$Toolchain = $env:WASM_TOOLCHAIN,
     [string]$QtVersion = "6.12.1",
     [string]$BuildType = "Release",
+    [switch]$NoTestHooks,
     [switch]$Serve,
     [int]$Port = 8080
 )
@@ -41,8 +46,10 @@ if ($node) { $env:EMSDK_NODE = $node.FullName }
 if ($python) { $env:EMSDK_PYTHON = $python.FullName }
 $env:PATH = "$emsdk\upstream\emscripten;$venvScripts;$env:PATH"
 
+$testHooks = if ($NoTestHooks) { "OFF" } else { "ON" }
 cmake -S $repo -B $buildDir -G Ninja `
     "-DCMAKE_BUILD_TYPE=$BuildType" `
+    "-DEDITOR_TEST_HOOKS=$testHooks" `
     "-DCMAKE_TOOLCHAIN_FILE=$qtWasm\lib\cmake\Qt6\qt.toolchain.cmake" `
     "-DQT_HOST_PATH=$qtHost"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }

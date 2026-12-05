@@ -1,25 +1,78 @@
 #include "MainWindow.h"
 
+#include "Commands.h"
+#include "DocumentManager.h"
+#include "DocumentTabBar.h"
 #include "EditorStatus.h"
 #include "EditorStatusBar.h"
 #include "EditorWidget.h"
+#include "generated/CommandIds.h"
 
 #ifdef EDITOR_TEST_HOOKS
 #include "TestHooks.h"
 #endif
+#ifdef Q_OS_WASM
+#include "WasmBrowser.h"
+#endif
 
 #include <Scintilla.h>
 
+#include <QAction>
+#include <QByteArray>
+#include <QClipboard>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QToolBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+
 namespace {
 
+const char *const kAppName = "Editor";
 const char *const kEditorFont = "DejaVu Sans Mono"; // bundled with Qt for WebAssembly
 constexpr int kEditorFontSize = 11;
 constexpr int kTabWidth = 4;
 constexpr int kLineNumberMargin = 0;
+constexpr int kMinLineNumberDigits = 4;
+
+// Toolbar and tab strip geometry measured from Notepad++ at 100 % scaling.
+constexpr int kToolBarIconSize = 16;
+constexpr int kToolBarHeight = 24;
+constexpr int kToolButtonWidth = 23;
+constexpr int kToolButtonHeight = 22;
+constexpr int kTabStripLeftMargin = 4;
 
 // Scintilla colours are 0xBBGGRR. These match Notepad++'s default theme.
 constexpr int kLineNumberForeground = 0x808080;
 constexpr int kLineNumberBackground = 0xE4E4E4;
+
+// Colours measured from Notepad++ on Windows.
+const QColor kBarBackground(0xFF, 0xFF, 0xFF);
+const QColor kToolBarEdge(0xDC, 0xDC, 0xDC);
+const QColor kTabStripBackground(0xF0, 0xF0, 0xF0);
+
+void fillWith(QWidget *widget, const QColor &colour)
+{
+    QPalette palette = widget->palette();
+    palette.setColor(QPalette::Window, colour);
+    palette.setColor(QPalette::Button, colour);
+    widget->setPalette(palette);
+    widget->setAutoFillBackground(true);
+}
+
+QToolButton *menuBarButton(const QString &text, const QString &toolTip, QWidget *parent)
+{
+    auto *button = new QToolButton(parent);
+    button->setText(text);
+    button->setToolTip(toolTip);
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    return button;
+}
 
 } // namespace
 
@@ -27,31 +80,182 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_editor(new EditorWidget(this))
     , m_statusBar(new EditorStatusBar(this))
+    , m_commands(new Commands(this))
+    , m_toolBar(new QToolBar(this))
+    , m_tabBar(new DocumentTabBar(this))
 {
-    setWindowTitle(QStringLiteral("Editor"));
-    setCentralWidget(m_editor);
-    setStatusBar(m_statusBar);
-    configureEditor();
+    // Menu bar and toolbar, both white as in Notepad++.
+    fillWith(menuBar(), kBarBackground);
+    m_commands->buildMenuBar(menuBar());
+    buildMenuBarButtons();
 
-    // Scintilla reports every change of content, caret or selection here.
-    connect(m_editor, &ScintillaEditBase::updateUi, this, [this] { refreshStatusBar(); });
-    refreshStatusBar();
+    m_toolBar->setMovable(false);
+    m_toolBar->setFloatable(false);
+    m_toolBar->setIconSize(QSize(kToolBarIconSize, kToolBarIconSize));
+    m_toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_toolBar->setContextMenuPolicy(Qt::PreventContextMenu);
+    m_toolBar->setStyleSheet(QStringLiteral(
+        "QToolBar { background: #FFFFFF; border: none; padding: 0px 0px 0px 3px; spacing: 0px; }"));
+    m_toolBar->setFixedHeight(kToolBarHeight);
+    m_commands->buildToolBar(m_toolBar);
+    for (QAction *action : m_toolBar->actions()) {
+        if (QWidget *button = m_toolBar->widgetForAction(action); button && !action->isSeparator())
+            button->setFixedSize(kToolButtonWidth, kToolButtonHeight);
+    }
+    addToolBar(Qt::TopToolBarArea, m_toolBar);
+
+    // The tab bar belongs to the document area, below a thin line that ends
+    // the toolbar. The tabs start a few pixels in from the window edge.
+    auto *toolBarEdge = new QFrame(this);
+    toolBarEdge->setFixedHeight(1);
+    fillWith(toolBarEdge, kToolBarEdge);
+
+    auto *tabStrip = new QWidget(this);
+    fillWith(tabStrip, kTabStripBackground);
+    auto *tabStripLayout = new QHBoxLayout(tabStrip);
+    tabStripLayout->setContentsMargins(kTabStripLeftMargin, 0, 0, 0);
+    tabStripLayout->setSpacing(0);
+    tabStripLayout->addWidget(m_tabBar);
+
+    auto *documentArea = new QWidget(this);
+    auto *documentLayout = new QVBoxLayout(documentArea);
+    documentLayout->setContentsMargins(0, 0, 0, 0);
+    documentLayout->setSpacing(0);
+    documentLayout->addWidget(toolBarEdge);
+    documentLayout->addWidget(tabStrip);
+    documentLayout->addWidget(m_editor, 1);
+    setCentralWidget(documentArea);
+    setStatusBar(m_statusBar);
+
+    configureEditor();
+    m_documents = new DocumentManager(m_editor, m_tabBar, [this] { configureDocument(); }, this);
+    registerCommands();
+
+    // Scintilla reports changes of content, caret or selection here, and also
+    // every scroll step, which changes nothing the bars show.
+    connect(m_editor, &ScintillaEditBase::updateUi, this, [this](Scintilla::Update updated) {
+        constexpr int relevant = static_cast<int>(Scintilla::Update::Content) | static_cast<int>(Scintilla::Update::Selection);
+        if ((static_cast<int>(updated) & relevant) != 0)
+            refreshUi();
+    });
+    connect(m_editor, &ScintillaEditBase::zoom, this, [this] { updateLineNumberMargin(); });
+    connect(m_documents, &DocumentManager::changed, this, [this] { refreshUi(); });
+    refreshUi();
 
 #ifdef EDITOR_TEST_HOOKS
-    test_hooks::install(m_editor, m_statusBar);
+    test_hooks::install({m_editor, m_statusBar, m_commands, menuBar(), m_toolBar, m_tabBar, m_documents,
+                         m_newButton, m_listButton, m_closeButton});
 #endif
 
     m_editor->setFocus();
 }
 
+// The three buttons at the right end of Notepad++'s menu bar: new document,
+// list of open documents, close document.
+void MainWindow::buildMenuBarButtons()
+{
+    auto *corner = new QWidget(menuBar());
+    auto *layout = new QHBoxLayout(corner);
+    layout->setContentsMargins(0, 0, 4, 0);
+    layout->setSpacing(6);
+
+    // A plain plus sign: the bundled fonts lack Notepad++'s full-width one.
+    m_newButton = menuBarButton(QStringLiteral("+"), tr("New"), corner);
+    m_listButton = menuBarButton(QStringLiteral("▼"), tr("Open documents"), corner);
+    m_closeButton = menuBarButton(QStringLiteral("✕"), tr("Close"), corner);
+    for (QToolButton *button : {m_newButton, m_listButton, m_closeButton})
+        layout->addWidget(button);
+
+    connect(m_newButton, &QToolButton::clicked, this, [this] { m_documents->newDocument(); });
+    connect(m_closeButton, &QToolButton::clicked, this, [this] { m_documents->requestCloseCurrent(); });
+    connect(m_listButton, &QToolButton::clicked, this, [this] {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        fillDocumentList(menu, false);
+        menu->popup(m_listButton->mapToGlobal(QPoint(0, m_listButton->height())));
+    });
+
+    menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
+}
+
+void MainWindow::registerCommands()
+{
+    using editor_core::CloseScope;
+    const auto editorCommand = [this](int id, unsigned int message, uptr_t wParam = 0) {
+        m_commands->setHandler(id, [this, message, wParam] { m_editor->send(message, wParam); });
+    };
+
+    // File
+    m_commands->setHandler(cmd::IDM_FILE_NEW, [this] { m_documents->newDocument(); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSE, [this] { m_documents->requestCloseCurrent(); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL, [this] { m_documents->requestClose(CloseScope::All); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_BUT_CURRENT, [this] { m_documents->requestClose(CloseScope::AllButActive); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TOLEFT, [this] { m_documents->requestClose(CloseScope::ToLeft); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TORIGHT, [this] { m_documents->requestClose(CloseScope::ToRight); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_UNCHANGED, [this] { m_documents->requestClose(CloseScope::Unchanged); });
+
+    // Edit
+    editorCommand(cmd::IDM_EDIT_UNDO, SCI_UNDO);
+    editorCommand(cmd::IDM_EDIT_REDO, SCI_REDO);
+    editorCommand(cmd::IDM_EDIT_CUT, SCI_CUT);
+    editorCommand(cmd::IDM_EDIT_COPY, SCI_COPY);
+    editorCommand(cmd::IDM_EDIT_DELETE, SCI_CLEAR);
+    editorCommand(cmd::IDM_EDIT_SELECTALL, SCI_SELECTALL);
+    m_commands->setHandler(cmd::IDM_EDIT_PASTE, [this] { paste(); });
+
+    // View
+    editorCommand(cmd::IDM_VIEW_ZOOMIN, SCI_ZOOMIN);
+    editorCommand(cmd::IDM_VIEW_ZOOMOUT, SCI_ZOOMOUT);
+    editorCommand(cmd::IDM_VIEW_ZOOMRESTORE, SCI_SETZOOM, 0);
+    for (int toggle : {cmd::IDM_VIEW_WRAP, cmd::IDM_VIEW_ALL_CHARACTERS, cmd::IDM_VIEW_INDENT_GUIDE})
+        m_commands->setCheckable(toggle);
+    m_commands->setHandler(cmd::IDM_VIEW_WRAP, [this] {
+        m_editor->send(SCI_SETWRAPMODE, m_editor->send(SCI_GETWRAPMODE) == SC_WRAP_NONE ? SC_WRAP_WORD : SC_WRAP_NONE);
+        refreshCommandStates();
+    });
+    m_commands->setHandler(cmd::IDM_VIEW_ALL_CHARACTERS, [this] {
+        const bool show = m_editor->send(SCI_GETVIEWWS) == SCWS_INVISIBLE;
+        m_editor->send(SCI_SETVIEWWS, show ? SCWS_VISIBLEALWAYS : SCWS_INVISIBLE);
+        m_editor->send(SCI_SETVIEWEOL, show);
+        refreshCommandStates();
+    });
+    m_commands->setHandler(cmd::IDM_VIEW_INDENT_GUIDE, [this] {
+        m_editor->send(SCI_SETINDENTATIONGUIDES,
+                       m_editor->send(SCI_GETINDENTATIONGUIDES) == SC_IV_NONE ? SC_IV_LOOKBOTH : SC_IV_NONE);
+        refreshCommandStates();
+    });
+    m_commands->setHandler(cmd::IDM_VIEW_TAB_NEXT, [this] { m_documents->activateNext(); });
+    m_commands->setHandler(cmd::IDM_VIEW_TAB_PREV, [this] { m_documents->activatePrevious(); });
+
+    // Window: the open documents are listed below the fixed entries.
+    if (QMenu *windowMenu = m_commands->topLevelMenu(QStringLiteral("Window"))) {
+        if (QAction *placeholder = m_commands->action(cmd::IDM_WINDOW_MRU_FIRST))
+            placeholder->setVisible(false);
+        const QList<QAction *> fixedEntries = windowMenu->actions();
+        connect(windowMenu, &QMenu::aboutToShow, this, [this, windowMenu, fixedEntries] {
+            for (QAction *entry : windowMenu->actions()) {
+                if (!fixedEntries.contains(entry))
+                    delete entry;
+            }
+            fillDocumentList(windowMenu, true);
+        });
+    }
+
+    // ?
+    m_commands->setHandler(cmd::IDM_ABOUT, [this] { showAbout(); });
+
+    // Shown as the current choice although the other choices do not work yet.
+    for (int current : {cmd::IDM_FORMAT_AS_UTF_8, cmd::IDM_LANG_TEXT}) {
+        m_commands->setCheckable(current);
+        m_commands->setChecked(current, true);
+    }
+}
+
 void MainWindow::configureEditor()
 {
-    m_editor->send(SCI_SETCODEPAGE, SC_CP_UTF8);
     m_editor->sends(SCI_STYLESETFONT, STYLE_DEFAULT, kEditorFont);
     m_editor->send(SCI_STYLESETSIZE, STYLE_DEFAULT, kEditorFontSize);
     m_editor->send(SCI_STYLECLEARALL);
-
-    m_editor->send(SCI_SETTABWIDTH, kTabWidth);
 
     // Size the horizontal scroll bar to the longest line seen instead of
     // Scintilla's fixed 2000 pixels, so it only appears when a line needs it.
@@ -60,8 +264,7 @@ void MainWindow::configureEditor()
 
     m_editor->send(SCI_STYLESETFORE, STYLE_LINENUMBER, kLineNumberForeground);
     m_editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, kLineNumberBackground);
-    const sptr_t marginWidth = m_editor->sends(SCI_TEXTWIDTH, STYLE_LINENUMBER, "_9999");
-    m_editor->send(SCI_SETMARGINWIDTHN, kLineNumberMargin, marginWidth);
+    updateLineNumberMargin();
 
 #ifdef Q_OS_WASM
     // Scintilla's built-in context menu and its drag-and-drop of selected text
@@ -69,10 +272,136 @@ void MainWindow::configureEditor()
     // WebAssembly cannot run one without Asyncify, so both are switched off.
     m_editor->send(SCI_USEPOPUP, SC_POPUP_NEVER);
     m_editor->send(SCI_SETDRAGDROPENABLED, 0);
+    // Dropping text or files onto the editor is not supported yet either:
+    // Scintilla's Qt 6 drop code is unfinished (it asserts in debug builds)
+    // and nothing here handles dropped files.
+    m_editor->setAcceptDrops(false);
+    // Shift+Insert is a paste key for the browser as well, and only the
+    // browser's paste carries the real clipboard text. Scintilla's own
+    // binding would paste Qt's last known text first, giving two pastes.
+    m_editor->send(SCI_CLEARCMDKEY, SCK_INSERT | (SCMOD_SHIFT << 16));
 #endif
+}
+
+// Settings Scintilla stores in the document rather than in the editor widget.
+void MainWindow::configureDocument()
+{
+    m_editor->send(SCI_SETCODEPAGE, SC_CP_UTF8);
+    m_editor->send(SCI_SETTABWIDTH, kTabWidth);
+}
+
+// Digits the line-number margin has to show: those of the last line number,
+// and never fewer than four.
+int MainWindow::lineNumberDigits() const
+{
+    return qMax(kMinLineNumberDigits, static_cast<int>(QByteArray::number(static_cast<qlonglong>(m_editor->send(SCI_GETLINECOUNT))).size()));
+}
+
+// The margin is sized in pixels, so it has to follow the zoom level as well
+// as the number of lines.
+void MainWindow::updateLineNumberMargin()
+{
+    m_lineNumberDigits = lineNumberDigits();
+    const QByteArray widest = QByteArray("_") + QByteArray(m_lineNumberDigits, '9');
+    const sptr_t width = m_editor->sends(SCI_TEXTWIDTH, STYLE_LINENUMBER, widest.constData());
+    m_editor->send(SCI_SETMARGINWIDTHN, kLineNumberMargin, width);
+}
+
+void MainWindow::refreshUi()
+{
+    if (lineNumberDigits() != m_lineNumberDigits)
+        updateLineNumberMargin();
+    m_documents->refreshModifiedState();
+    refreshStatusBar();
+    refreshCommandStates();
+    refreshTitle();
 }
 
 void MainWindow::refreshStatusBar()
 {
     m_statusBar->showTexts(statusBarTexts(*m_editor));
+}
+
+void MainWindow::refreshCommandStates()
+{
+    const bool hasSelection = m_editor->send(SCI_GETSELECTIONEMPTY) == 0;
+    m_commands->setEnabled(cmd::IDM_EDIT_UNDO, m_editor->send(SCI_CANUNDO) != 0);
+    m_commands->setEnabled(cmd::IDM_EDIT_REDO, m_editor->send(SCI_CANREDO) != 0);
+    m_commands->setEnabled(cmd::IDM_EDIT_CUT, hasSelection);
+    m_commands->setEnabled(cmd::IDM_EDIT_COPY, hasSelection);
+    m_commands->setEnabled(cmd::IDM_EDIT_DELETE, hasSelection);
+
+    const int count = m_documents->count();
+    const int current = m_documents->currentIndex();
+    m_commands->setEnabled(cmd::IDM_FILE_CLOSEALL_BUT_CURRENT, count > 1);
+    m_commands->setEnabled(cmd::IDM_FILE_CLOSEALL_TOLEFT, current > 0);
+    m_commands->setEnabled(cmd::IDM_FILE_CLOSEALL_TORIGHT, current < count - 1);
+    m_commands->setEnabled(cmd::IDM_VIEW_TAB_NEXT, count > 1);
+    m_commands->setEnabled(cmd::IDM_VIEW_TAB_PREV, count > 1);
+
+    m_commands->setChecked(cmd::IDM_VIEW_WRAP, m_editor->send(SCI_GETWRAPMODE) != SC_WRAP_NONE);
+    m_commands->setChecked(cmd::IDM_VIEW_ALL_CHARACTERS, m_editor->send(SCI_GETVIEWWS) != SCWS_INVISIBLE);
+    m_commands->setChecked(cmd::IDM_VIEW_INDENT_GUIDE, m_editor->send(SCI_GETINDENTATIONGUIDES) != SC_IV_NONE);
+}
+
+// "new 1 - Editor", with a leading star while the document has unsaved changes.
+void MainWindow::refreshTitle()
+{
+    const int current = m_documents->currentIndex();
+    if (current < 0)
+        return;
+    const QString title = QStringLiteral("%1%2 - %3")
+            .arg(m_documents->isModified(current) ? QStringLiteral("*") : QString(),
+                 m_documents->title(current), QLatin1String(kAppName));
+    if (title == windowTitle())
+        return;
+    setWindowTitle(title);
+#ifdef Q_OS_WASM
+    wasm_browser::setPageTitle(title);
+#endif
+}
+
+void MainWindow::fillDocumentList(QMenu *menu, bool numbered)
+{
+    for (int tab = 0; tab < m_documents->count(); ++tab) {
+        QString text = m_documents->title(tab).replace(QLatin1Char('&'), QLatin1String("&&"));
+        if (numbered)
+            text = (tab < 9 ? QStringLiteral("&%1: %2") : QStringLiteral("%1: %2")).arg(tab + 1).arg(text);
+        QAction *entry = menu->addAction(text, this, [this, tab] { m_documents->activate(tab); });
+        entry->setCheckable(true);
+        entry->setChecked(tab == m_documents->currentIndex());
+    }
+}
+
+void MainWindow::paste()
+{
+#ifdef Q_OS_WASM
+    // Without a Ctrl+V key press the browser hands over nothing by itself, so
+    // the text is fetched first and then pasted through Scintilla as usual.
+    wasm_browser::readClipboardText([this](const QString &text) {
+        if (!text.isNull())
+            QGuiApplication::clipboard()->setText(text);
+        m_editor->send(SCI_PASTE);
+        m_editor->setFocus();
+    });
+#else
+    m_editor->send(SCI_PASTE);
+#endif
+}
+
+void MainWindow::showAbout()
+{
+    // Opened without blocking: Qt for WebAssembly cannot wait in a nested event loop.
+    auto *box = new QMessageBox(
+            QMessageBox::Information, tr("About"),
+            tr("%1 (working title)\n\n"
+               "A text editor for the browser in the style of Notepad++. It is an independent project and not "
+               "part of Notepad++.\n\n"
+               "Built with Qt, Scintilla and Lexilla. The menu structure and the icons come from Notepad++.\n"
+               "Licensed under the GNU General Public License, version 3.")
+                    .arg(QLatin1String(kAppName)),
+            QMessageBox::Ok, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    connect(box, &QMessageBox::finished, this, [this] { m_editor->setFocus(); });
+    box->open();
 }

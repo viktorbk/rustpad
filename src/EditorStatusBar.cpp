@@ -1,19 +1,19 @@
 #include "EditorStatusBar.h"
 
-#include <QHBoxLayout>
 #include <QLabel>
+#include <QLayout>
 #include <QPainter>
+
+#include <array>
+#include <functional>
 
 namespace {
 
 // Geometry and colours measured from Notepad++ on Windows at 100 % scaling.
-// Panel widths are logical pixels; the document type panel takes what is left.
-constexpr int kDocumentSizeWidth = 220;
-constexpr int kPositionWidth = 260;
-constexpr int kEolFormatWidth = 110;
-constexpr int kEncodingWidth = 120;
-constexpr int kTypingModeWidth = 45;
-constexpr int kTailWidth = 20; // empty strip right of the last panel
+// Panel widths are logical pixels, in the order size, position, line endings,
+// encoding, typing mode; the document type panel takes what is left.
+constexpr std::array<quint32, 5> kPreferredWidths = {220, 260, 110, 120, 45};
+constexpr quint32 kTailWidth = 20; // empty strip right of the last panel
 
 constexpr int kPanelHeight = 22;
 constexpr int kTopLineHeight = 1;
@@ -24,27 +24,25 @@ constexpr qreal kFontPointSize = 9.0;
 const QColor kBackground(0xF0, 0xF0, 0xF0);
 const QColor kLine(0xD7, 0xD7, 0xD7);
 
-// A label that asks for a fixed width but gives it up when the window is too
-// narrow, so the status bar never forces the window wider than the browser.
-// Panels after the first draw a separator line on their left edge.
+// One panel of the bar. Panels after the first draw a separator line on their
+// left edge.
 class Panel : public QLabel
 {
 public:
-    Panel(int preferredWidth, bool separator, QWidget *parent)
+    Panel(bool separator, QWidget *parent)
         : QLabel(parent)
-        , m_preferredWidth(preferredWidth)
         , m_separator(separator)
     {
-        setMinimumWidth(1);
-        setFixedHeight(kPanelHeight);
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         // The bottom margin lifts the text one pixel, to where Notepad++ draws it.
         setContentsMargins(separator ? kTextPadding : kFirstPanelTextPadding, 0, 0, 2);
     }
 
-    QSize sizeHint() const override
+    // Width at which the whole text shows, with the same padding on both sides.
+    int neededWidth() const
     {
-        return QSize(m_preferredWidth, kPanelHeight);
+        if (text().isEmpty())
+            return 0;
+        return contentsMargins().left() + fontMetrics().horizontalAdvance(text()) + kTextPadding;
     }
 
 protected:
@@ -59,13 +57,39 @@ protected:
     }
 
 private:
-    int m_preferredWidth;
     bool m_separator;
+};
+
+// Holds the panels. It places them itself (see EditorStatusBar::layoutPanels)
+// and asks for no width, so the bar never forces the window wider than the
+// browser.
+class PanelRow : public QWidget
+{
+public:
+    PanelRow(std::function<void()> onResize, QWidget *parent)
+        : QWidget(parent)
+        , m_onResize(std::move(onResize))
+    {
+    }
+
+    QSize sizeHint() const override { return QSize(0, kTopLineHeight + kPanelHeight); }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void resizeEvent(QResizeEvent *) override { m_onResize(); }
+
+private:
+    std::function<void()> m_onResize;
 };
 
 QString toQString(const rust::String &text)
 {
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+int neededWidth(const QLabel *panel)
+{
+    return static_cast<const Panel *>(panel)->neededWidth();
 }
 
 } // namespace
@@ -85,26 +109,18 @@ EditorStatusBar::EditorStatusBar(QWidget *parent)
     barFont.setPointSizeF(kFontPointSize);
     setFont(barFont);
 
-    // QStatusBar spaces its items itself, so the panels sit in one container
-    // item whose layout puts them edge to edge at exact widths.
-    auto *row = new QWidget(this);
-    auto *rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(0, kTopLineHeight, 0, 0);
-    rowLayout->setSpacing(0);
+    // QStatusBar spaces its items itself, so the panels sit in one item that
+    // puts them edge to edge at exact widths.
+    m_row = new PanelRow([this] { layoutPanels(); }, this);
+    m_documentType = new Panel(false, m_row);
+    m_documentSize = new Panel(true, m_row);
+    m_position = new Panel(true, m_row);
+    m_eolFormat = new Panel(true, m_row);
+    m_encoding = new Panel(true, m_row);
+    m_typingMode = new Panel(true, m_row);
+    m_tail = new Panel(true, m_row);
 
-    m_documentType = new Panel(0, false, row);
-    m_documentSize = new Panel(kDocumentSizeWidth, true, row);
-    m_position = new Panel(kPositionWidth, true, row);
-    m_eolFormat = new Panel(kEolFormatWidth, true, row);
-    m_encoding = new Panel(kEncodingWidth, true, row);
-    m_typingMode = new Panel(kTypingModeWidth, true, row);
-    QLabel *tail = new Panel(kTailWidth, true, row);
-
-    rowLayout->addWidget(m_documentType, 1);
-    for (QLabel *panel : {m_documentSize, m_position, m_eolFormat, m_encoding, m_typingMode, tail})
-        rowLayout->addWidget(panel);
-
-    addWidget(row, 1);
+    addWidget(m_row, 1);
     setContentsMargins(0, 0, 0, 0);
     if (QLayout *barLayout = layout()) {
         barLayout->setContentsMargins(0, 0, 0, 0);
@@ -122,12 +138,47 @@ void EditorStatusBar::showTexts(const editor_core::StatusBarTexts &texts)
     m_eolFormat->setText(toQString(texts.eol_format));
     m_encoding->setText(toQString(texts.encoding));
     m_typingMode->setText(toQString(texts.typing_mode));
+    layoutPanels();
 }
 
 QStringList EditorStatusBar::texts() const
 {
-    return {m_documentType->text(), m_documentSize->text(), m_position->text(),
-            m_eolFormat->text(), m_encoding->text(), m_typingMode->text()};
+    QStringList result;
+    for (const PanelInfo &panel : panels())
+        result.append(panel.text);
+    return result;
+}
+
+QList<EditorStatusBar::PanelInfo> EditorStatusBar::panels() const
+{
+    QList<PanelInfo> result;
+    for (const QLabel *panel : {m_documentType, m_documentSize, m_position, m_eolFormat, m_encoding, m_typingMode})
+        result.append({panel->text(), panel->width(), neededWidth(panel)});
+    return result;
+}
+
+// The Rust core decides the widths: Notepad++'s where there is room, and in a
+// narrow window whatever keeps the texts readable longest.
+void EditorStatusBar::layoutPanels()
+{
+    const std::array<QLabel *, 5> sized = {m_documentSize, m_position, m_eolFormat, m_encoding, m_typingMode};
+    std::array<quint32, 5> needed{};
+    for (std::size_t index = 0; index < sized.size(); ++index)
+        needed[index] = static_cast<quint32>(neededWidth(sized[index]));
+
+    const rust::Vec<quint32> widths = editor_core::status_bar_panel_widths(
+            static_cast<quint32>(qMax(m_row->width(), 0)),
+            rust::Slice<const quint32>(kPreferredWidths.data(), kPreferredWidths.size()),
+            rust::Slice<const quint32>(needed.data(), needed.size()), kTailWidth);
+
+    const std::array<QLabel *, 7> ordered = {m_documentType, m_documentSize, m_position, m_eolFormat,
+                                             m_encoding, m_typingMode, m_tail};
+    int left = 0;
+    for (std::size_t index = 0; index < ordered.size() && index < widths.size(); ++index) {
+        const int width = static_cast<int>(widths[index]);
+        ordered[index]->setGeometry(left, kTopLineHeight, width, kPanelHeight);
+        left += width;
+    }
 }
 
 void EditorStatusBar::paintEvent(QPaintEvent *event)

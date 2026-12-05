@@ -21,16 +21,48 @@ caret line/column with position or selection size, line endings, encoding and
 INS/OVR. The texts and counting rules live in the Rust core
 (`rust/editor_core/src/status_bar.rs`). Document type and encoding are fixed
 ("Normal text file", "UTF-8") until languages and encodings exist, and the
-panels are display-only.
+panels are display-only. The panels have Notepad++'s widths where there is
+room. In a narrow window the document type panel gives way first, then the
+unused room inside the other panels, so the texts stay whole as long as they
+fit (`status_bar_panel_widths` in the Rust core).
+
+Menu bar, toolbar and tabs laid out like Notepad++'s:
+
+- The menu tree, shortcut texts, command ids and toolbar layout are imported
+  from Notepad++'s sources by `tools/import_notepad_plus_plus.py` into
+  `rust/editor_core/src/menu_data.rs` and `src/generated/CommandIds.h`; the
+  toolbar and tab icons land in `resources/icons`. `commands.rs` applies what
+  differs here (browser-safe shortcuts, entries about Notepad++ itself hidden).
+- A command is greyed out until `MainWindow::registerCommands` gives it a
+  handler. Working so far: File > New, Close, Close All and Close Multiple
+  Documents; Edit > Undo, Redo, Cut, Copy, Paste, Delete, Select All; View >
+  Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
+  the Window document list; ? > About.
+- Each tab is a Scintilla document shown in the one editor widget
+  (`DocumentManager`); caret, selection, scroll position and undo history are
+  kept per document. New documents are named "new N" with the lowest free
+  number (`documents.rs`). Closing a changed document asks first, since nothing
+  can be saved yet.
+- Chrome keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for itself,
+  so New, Close, Close All and Next/Previous Tab use Ctrl+Alt+N, Ctrl+Alt+W,
+  Ctrl+Alt+Shift+W and Ctrl+Alt+Page down/up.
+- Paste from the menu or toolbar reads the clipboard through the browser's
+  asynchronous clipboard API, which may ask for permission once; Ctrl+V does
+  not need it.
 
 Browser-specific behaviour worth knowing:
 
 - Scintilla's built-in right-click menu and its drag-and-drop of selected text
   are switched off: both block in a nested event loop, which Qt for WebAssembly
-  cannot run without Asyncify.
-- While the editor has focus, shortcuts it handles (for example Ctrl+D, Ctrl+L,
-  Ctrl+U, Tab) are kept from the browser; keys it does not handle still reach
-  the browser. Ctrl+N, Ctrl+T and Ctrl+W always belong to the browser.
+  cannot run without Asyncify. Dropping text or files onto the editor is off
+  as well until it is built properly.
+- While the editor has focus, shortcuts it handles with Ctrl or Alt (for
+  example Ctrl+D, Ctrl+L, Ctrl+U, Alt+Home) and Tab are kept from the browser;
+  keys it does not handle still reach the browser. Ctrl+N, Ctrl+T and Ctrl+W
+  always belong to the browser.
+- Copy, cut and paste keys (Ctrl+C/X/V, Ctrl+Insert, Shift+Delete,
+  Shift+Insert) are deliberately left to the browser as well, because the real
+  clipboard content only arrives through the browser's own clipboard events.
 
 ## Toolchain (one-time setup, Windows)
 
@@ -71,8 +103,9 @@ download server and checks each against its published SHA-256.
 ## Build and run
 
 ```powershell
-tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain          # build into build\wasm
-tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -Serve   # build, then serve on port 8080
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain               # build into build\wasm
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -Serve        # build, then serve on port 8080
+tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -NoTestHooks  # build for publishing
 ```
 
 Then open <http://localhost:8080/editor.html>. Setting the `WASM_TOOLCHAIN`
@@ -91,9 +124,10 @@ DevTools Protocol. They need Node 22 or later and an installed Chrome, and no
 npm packages. Headless Chrome keeps its own clipboard, so the copy and paste
 tests do not touch the system clipboard. Screenshots go to `tests\e2e\out`.
 
-The tests read the editor's state through `globalThis.editorTest`, which the
-app exposes when built with `EDITOR_TEST_HOOKS=ON` (the default; turn it off
-for a release build).
+The tests read the app's state through `globalThis.editorTest`, which exists
+only when the app is built with `EDITOR_TEST_HOOKS=ON`. The CMake option is off
+by default; `tools\build-wasm.ps1` turns it on for development builds. Build
+with `-NoTestHooks` for anything that is going to be published.
 
 ## Licensing
 

@@ -49,7 +49,8 @@ editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor)
         const sptr_t lastLine = editor.send(SCI_LINEFROMPOSITION, end);
 
         editor_core::SelectionRange range;
-        range.char_count = toSize(editor.send(SCI_COUNTCHARACTERS, start, end));
+        // Counting characters walks the text, so skip it for a bare caret.
+        range.char_count = start == end ? 0 : toSize(editor.send(SCI_COUNTCHARACTERS, start, end));
         range.first_line = toSize(editor.send(SCI_LINEFROMPOSITION, start));
         range.last_line = toSize(lastLine);
         range.ends_at_line_start = editor.send(SCI_POSITIONFROMLINE, lastLine) == end;

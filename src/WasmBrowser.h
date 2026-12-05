@@ -1,5 +1,11 @@
 #pragma once
 
+#include <QString>
+
+#include <functional>
+
+class QCoreApplication;
+
 // Adjustments to how the hosting browser page treats the app.
 //
 // While a text widget has focus, Qt for WebAssembly handles key presses itself
@@ -19,5 +25,18 @@ void trackKeyEvents();
 // Cancels the browser's own action for the key press currently being
 // dispatched. Call while handling the matching Qt key event.
 void cancelBrowserDefaultForCurrentKey();
+
+// Cancels the browser's own action for every key press that triggers one of
+// the app's menu shortcuts.
+void keepMenuShortcutsFromBrowser(QCoreApplication *application);
+
+// Reads the system clipboard as text through the browser's asynchronous
+// clipboard API, which a key press is not needed for (the browser may ask the
+// user for permission the first time). The callback gets a null string if the
+// browser refuses.
+void readClipboardText(std::function<void(const QString &)> callback);
+
+// Sets the title shown on the browser tab.
+void setPageTitle(const QString &title);
 
 } // namespace wasm_browser

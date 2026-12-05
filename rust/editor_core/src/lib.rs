@@ -3,9 +3,14 @@
 //! The C++ side owns the widgets and calls into this crate through the cxx
 //! bridge below.
 
+mod commands;
+mod documents;
+mod menu_data;
 mod status_bar;
 
-use status_bar::status_bar_texts;
+use commands::{menu_entries, toolbar_entries};
+use documents::{tabs_to_close, untitled_name};
+use status_bar::{status_bar_panel_widths, status_bar_texts};
 
 #[cxx::bridge(namespace = "editor_core")]
 mod ffi {
@@ -55,9 +60,68 @@ mod ffi {
         typing_mode: String,
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum MenuEntryKind {
+        Submenu,
+        Command,
+        Separator,
+    }
+
+    /// One row of the menu tree, listed depth-first: a submenu header is
+    /// followed by its children, which are one level deeper.
+    struct MenuEntry {
+        depth: u8,
+        kind: MenuEntryKind,
+        /// Command id as in Notepad++; 0 for submenus and separators.
+        id: u32,
+        /// Text with `&` marking the access key.
+        label: String,
+        /// Shortcut as shown in the menu, or empty.
+        shortcut: String,
+        /// The same shortcut in the form Qt parses; empty when the menu must
+        /// not bind the key itself.
+        key_sequence: String,
+    }
+
+    /// One toolbar button, left to right; id 0 is a separator.
+    struct ToolbarEntry {
+        id: u32,
+        /// Icon file name without extension.
+        icon: String,
+        tooltip: String,
+    }
+
+    /// Which documents a "close several" command closes.
+    enum CloseScope {
+        All,
+        AllButActive,
+        ToLeft,
+        ToRight,
+        Unchanged,
+    }
+
+    struct UntitledName {
+        number: u32,
+        title: String,
+    }
+
     extern "Rust" {
         /// Builds the status bar texts the way Notepad++ shows them.
         /// `selections` holds every selection range, in any order.
         fn status_bar_texts(status: &EditorStatus, selections: &[SelectionRange]) -> StatusBarTexts;
+
+        /// Widths of the status bar panels for a bar `available` pixels wide:
+        /// the document type panel, one entry per panel in `preferred`, then
+        /// the empty strip at the end. `content` is what each text needs.
+        fn status_bar_panel_widths(available: u32, preferred: &[u32], content: &[u32], tail: u32) -> Vec<u32>;
+
+        fn menu_entries() -> Vec<MenuEntry>;
+        fn toolbar_entries() -> Vec<ToolbarEntry>;
+
+        /// Name for a new document, given the numbers of the open "new N" documents.
+        fn untitled_name(used_numbers: &[u32]) -> UntitledName;
+
+        /// Tab indexes to close, highest first. `modified` has one flag per tab.
+        fn tabs_to_close(scope: CloseScope, active: usize, modified: &[bool]) -> Vec<usize>;
     }
 }

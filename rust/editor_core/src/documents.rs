@@ -1,0 +1,60 @@
+//! Rules for the set of open documents (tabs).
+
+use crate::ffi::{CloseScope, UntitledName};
+
+/// Name for a new, never saved document: "new N" with the smallest N that no
+/// open untitled document uses, as Notepad++ does.
+pub fn untitled_name(used_numbers: &[u32]) -> UntitledName {
+    let number = (1..).find(|candidate| !used_numbers.contains(candidate)).unwrap_or(1);
+    UntitledName { number, title: format!("new {number}") }
+}
+
+/// Tab indexes a "close several documents" command closes, highest first so
+/// they can be removed in that order without shifting the ones still to go.
+/// `modified` holds one flag per tab.
+pub fn tabs_to_close(scope: CloseScope, active: usize, modified: &[bool]) -> Vec<usize> {
+    let wanted = |index: usize| match scope {
+        CloseScope::All => true,
+        CloseScope::AllButActive => index != active,
+        CloseScope::ToLeft => index < active,
+        CloseScope::ToRight => index > active,
+        CloseScope::Unchanged => !modified[index],
+        _ => false,
+    };
+    (0..modified.len()).rev().filter(|index| wanted(*index)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_untitled_document_is_new_1() {
+        let name = untitled_name(&[]);
+        assert_eq!((name.number, name.title.as_str()), (1, "new 1"));
+    }
+
+    #[test]
+    fn untitled_numbers_fill_gaps_first() {
+        assert_eq!(untitled_name(&[1, 2, 3]).title, "new 4");
+        assert_eq!(untitled_name(&[1, 3]).title, "new 2");
+        assert_eq!(untitled_name(&[2, 5]).title, "new 1");
+    }
+
+    #[test]
+    fn close_scopes() {
+        let modified = [false, true, false, false, true];
+        assert_eq!(tabs_to_close(CloseScope::All, 2, &modified), [4, 3, 2, 1, 0]);
+        assert_eq!(tabs_to_close(CloseScope::AllButActive, 2, &modified), [4, 3, 1, 0]);
+        assert_eq!(tabs_to_close(CloseScope::ToLeft, 2, &modified), [1, 0]);
+        assert_eq!(tabs_to_close(CloseScope::ToRight, 2, &modified), [4, 3]);
+        assert_eq!(tabs_to_close(CloseScope::Unchanged, 2, &modified), [3, 2, 0]);
+    }
+
+    #[test]
+    fn nothing_to_close_at_the_edges() {
+        let modified = [false, false];
+        assert!(tabs_to_close(CloseScope::ToLeft, 0, &modified).is_empty());
+        assert!(tabs_to_close(CloseScope::ToRight, 1, &modified).is_empty());
+    }
+}

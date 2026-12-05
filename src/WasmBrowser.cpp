@@ -1,14 +1,26 @@
 #include "WasmBrowser.h"
 
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QEvent>
+
 #include <emscripten.h>
 
+EM_JS_DEPS(editor_wasm_browser, "$UTF8ToString,$stringToUTF8,$lengthBytesUTF8");
+
 // The listener runs in the capture phase, so it sees the event before Qt does;
-// cancelling the default does not stop the event from reaching Qt.
+// cancelling the default does not stop the event from reaching Qt. The event
+// is forgotten once its dispatch is over (the timer runs after it), so a later
+// call can never act on an old key press. Tab with Ctrl, Alt or Meta is not
+// the focus key and is left alone.
 EM_JS(void, editor_track_key_events, (), {
     Module.editorKeyEvent = null;
     document.addEventListener('keydown', (event) => {
         Module.editorKeyEvent = event;
-        if (event.key === 'Tab') event.preventDefault();
+        setTimeout(() => {
+            if (Module.editorKeyEvent === event) Module.editorKeyEvent = null;
+        }, 0);
+        if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) event.preventDefault();
     }, true);
 });
 
@@ -17,6 +29,64 @@ EM_JS(void, editor_track_key_events, (), {
 EM_JS(void, editor_cancel_browser_default_for_current_key, (), {
     if (Module.editorKeyEvent) Module.editorKeyEvent.preventDefault();
 });
+
+// Reports the UTF-8 byte length of the clipboard text, or -1 on refusal; the
+// text itself is then fetched with editor_copy_clipboard_text.
+EM_JS(void, editor_request_clipboard_text, (), {
+    const done = (text) => {
+        Module.editorClipboardText = text;
+        _editor_clipboard_text_ready(text === null ? -1 : lengthBytesUTF8(text));
+    };
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+        done(null);
+        return;
+    }
+    navigator.clipboard.readText().then(done, () => done(null));
+});
+
+EM_JS(void, editor_copy_clipboard_text, (char *buffer, int size), {
+    stringToUTF8(Module.editorClipboardText || "", buffer, size);
+    Module.editorClipboardText = null;
+});
+
+EM_JS(void, editor_set_page_title, (const char *title), {
+    document.title = UTF8ToString(title);
+});
+
+namespace {
+
+std::function<void(const QString &)> g_clipboardCallback;
+
+class MenuShortcutGuard : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Shortcut)
+            editor_cancel_browser_default_for_current_key();
+        return false;
+    }
+};
+
+} // namespace
+
+extern "C" EMSCRIPTEN_KEEPALIVE void editor_clipboard_text_ready(int byteLength)
+{
+    const auto callback = std::move(g_clipboardCallback);
+    g_clipboardCallback = nullptr;
+    if (!callback)
+        return;
+    if (byteLength < 0) {
+        callback(QString());
+        return;
+    }
+    QByteArray buffer(byteLength + 1, '\0');
+    editor_copy_clipboard_text(buffer.data(), static_cast<int>(buffer.size()));
+    callback(QString::fromUtf8(buffer.constData(), byteLength));
+}
 
 namespace wasm_browser {
 
@@ -28,6 +98,22 @@ void trackKeyEvents()
 void cancelBrowserDefaultForCurrentKey()
 {
     editor_cancel_browser_default_for_current_key();
+}
+
+void keepMenuShortcutsFromBrowser(QCoreApplication *application)
+{
+    application->installEventFilter(new MenuShortcutGuard(application));
+}
+
+void readClipboardText(std::function<void(const QString &)> callback)
+{
+    g_clipboardCallback = std::move(callback);
+    editor_request_clipboard_text();
+}
+
+void setPageTitle(const QString &title)
+{
+    editor_set_page_title(title.toUtf8().constData());
 }
 
 } // namespace wasm_browser

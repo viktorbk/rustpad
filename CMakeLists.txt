@@ -6,16 +6,25 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(EDITOR_TEST_HOOKS "Expose editor state to page JavaScript for the end-to-end tests" ON)
+# Off by default so that a plain build never ships them; tools/build-wasm.ps1
+# turns them on for development builds, which the end-to-end tests need.
+option(EDITOR_TEST_HOOKS "Expose editor state to page JavaScript for the end-to-end tests" OFF)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Core5Compat)
 qt_standard_project_setup()
+set(CMAKE_AUTORCC ON)
 
 include(cmake/Scintilla.cmake)
 include(cmake/RustCore.cmake)
 
 qt_add_executable(editor
     src/main.cpp
+    src/Commands.cpp
+    src/Commands.h
+    src/DocumentManager.cpp
+    src/DocumentManager.h
+    src/DocumentTabBar.cpp
+    src/DocumentTabBar.h
     src/EditorStatus.cpp
     src/EditorStatus.h
     src/EditorStatusBar.cpp
@@ -24,6 +33,8 @@ qt_add_executable(editor
     src/EditorWidget.h
     src/MainWindow.cpp
     src/MainWindow.h
+    src/generated/CommandIds.h
+    resources/icons.qrc
 )
 
 if(EMSCRIPTEN)
@@ -34,6 +45,8 @@ if(EDITOR_TEST_HOOKS AND EMSCRIPTEN)
     target_sources(editor PRIVATE src/TestHooks.cpp src/TestHooks.h)
     target_compile_definitions(editor PRIVATE EDITOR_TEST_HOOKS)
 endif()
+
+target_include_directories(editor PRIVATE src)
 
 target_link_libraries(editor PRIVATE
     Qt6::Widgets

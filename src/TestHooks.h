@@ -1,13 +1,43 @@
 #pragma once
 
+class Commands;
+class DocumentManager;
+class DocumentTabBar;
 class EditorStatusBar;
+class QMenuBar;
+class QToolBar;
+class QToolButton;
 class ScintillaEditBase;
 
 namespace test_hooks {
 
+// The parts of the main window the end-to-end tests look at.
+struct Subjects {
+    ScintillaEditBase *editor = nullptr;
+    EditorStatusBar *statusBar = nullptr;
+    Commands *commands = nullptr;
+    QMenuBar *menuBar = nullptr;
+    QToolBar *toolBar = nullptr;
+    DocumentTabBar *tabBar = nullptr;
+    DocumentManager *documents = nullptr;
+    QToolButton *newButton = nullptr;
+    QToolButton *listButton = nullptr;
+    QToolButton *closeButton = nullptr;
+};
+
 // Publishes `globalThis.editorTest` in the page so the end-to-end tests can
-// read the app's state: `text()`, `send(message, wParam, lParam)` and
-// `statusBar()` (the panel texts, left to right).
-void install(ScintillaEditBase *editor, EditorStatusBar *statusBar);
+// read the app's state and find where to click:
+//   text(), send(message, wParam, lParam), statusBar()   editor and status bar
+//   statusBarPanels()         [{text, width, neededWidth}] for the six panels
+//   tabs()                    {current, tabs: [{title, modified}]}
+//   command(id)               {enabled, checked, text} or null
+//   trigger(id)               runs a command as its menu item would
+//   rect(what)                [x, y, width, height] in page coordinates, or null, for
+//                             "menu:<title>", "item:<id>" (in the open menu), "tool:<id>",
+//                             "tab:<index>", "tabclose:<index>", "button:new|list|close",
+//                             "popup" (the open menu or dialog), "dialogbutton:<text>",
+//                             "editor" (the text area)
+//   popupItems()              texts of the entries in the open menu
+void install(const Subjects &subjects);
 
 } // namespace test_hooks

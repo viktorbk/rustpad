@@ -9,23 +9,37 @@
 namespace {
 
 #ifdef Q_OS_WASM
-// True for an editor shortcut whose browser counterpart must not run as well.
-// Ctrl+Alt is left alone because it is AltGr, which types characters. Copy,
-// cut and paste are left alone because Qt completes them through the
-// browser's own clipboard events.
+// True for an editor shortcut whose browser counterpart must not run as well:
+// a key with Ctrl or with Alt that the editor has a command for, such as
+// Ctrl+D (browser: bookmark) or Alt+Home (browser: home page).
+//
+// Left to the browser are:
+//   - keys without Ctrl and Alt: typing and navigation, which the browser's
+//     hidden input element has to see as well;
+//   - Ctrl+Alt, which is AltGr and types characters;
+//   - Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+Insert, because Qt completes copy, cut
+//     and paste through the browser's own clipboard events. (Shift+Insert and
+//     Shift+Delete, the other clipboard keys, have neither Ctrl nor Alt.)
 bool isShortcutToKeepFromBrowser(const QKeyEvent &event)
 {
     const Qt::KeyboardModifiers modifiers = event.modifiers();
-    if (!modifiers.testFlag(Qt::ControlModifier) || modifiers.testFlag(Qt::AltModifier))
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    const bool alt = modifiers.testFlag(Qt::AltModifier);
+    if (ctrl == alt)
         return false;
-    switch (event.key()) {
-    case Qt::Key_C:
-    case Qt::Key_X:
-    case Qt::Key_V:
-        return false;
-    default:
-        return true;
+
+    if (ctrl && !modifiers.testFlag(Qt::ShiftModifier)) {
+        switch (event.key()) {
+        case Qt::Key_C:
+        case Qt::Key_X:
+        case Qt::Key_V:
+        case Qt::Key_Insert:
+            return false;
+        default:
+            break;
+        }
     }
+    return true;
 }
 #endif
 

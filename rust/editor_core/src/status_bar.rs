@@ -43,6 +43,8 @@ fn selection_text(status: &EditorStatus, selections: &[SelectionRange]) -> Strin
         [only] if only.char_count == 0 => {
             format!("Pos: {}", group_thousands(status.caret_position + 1))
         }
+        // Notepad++ uses this form for any single selection, also a
+        // one-row column selection.
         [only] => {
             let (first, last) = lines_touched(only);
             format!(
@@ -82,30 +84,97 @@ fn selection_text(status: &EditorStatus, selections: &[SelectionRange]) -> Strin
 
 /// First and last line a range covers. A range that ends right at the start of
 /// a line selected only the line ending before it, so that line is not counted.
+/// The lines are put in order first: a panic here would abort the whole app.
 fn lines_touched(range: &SelectionRange) -> (usize, usize) {
-    if range.first_line != range.last_line && range.ends_at_line_start {
-        (range.first_line, range.last_line - 1)
-    } else {
-        (range.first_line, range.last_line)
-    }
+    let first = range.first_line.min(range.last_line);
+    let last = range.first_line.max(range.last_line);
+    if first != last && range.ends_at_line_start { (first, last - 1) } else { (first, last) }
 }
 
-/// Number of lines covered by several ranges, counting a line once when one
-/// range ends on the line where the next one starts.
+/// Number of distinct lines covered by several ranges: a line that two ranges
+/// share, or that lies inside both, is counted once.
 fn distinct_lines_touched(selections: &[SelectionRange]) -> usize {
     let mut ranges: Vec<(usize, usize)> = selections.iter().map(lines_touched).collect();
     ranges.sort_unstable();
 
     let mut count = 0;
-    let mut previous_last = None;
+    let mut counted_through: Option<usize> = None;
     for (first, last) in ranges {
-        count += last - first;
-        if previous_last != Some(first) {
-            count += 1;
+        let start = match counted_through {
+            Some(line) if first <= line => line + 1,
+            _ => first,
+        };
+        if last >= start {
+            count += last - start + 1;
         }
-        previous_last = Some(last);
+        counted_through = Some(counted_through.map_or(last, |line| line.max(last)));
     }
     count
+}
+
+/// Widths for the status bar panels in a bar `available` pixels wide.
+///
+/// `preferred` and `content` hold, for each panel after the document type, the
+/// width Notepad++ gives it and the width its current text needs. The result
+/// is the document type panel, those panels in order, and the empty strip at
+/// the right end (`tail`); the widths always add up to `available`.
+///
+/// A panel is as wide as Notepad++ makes it, or wider if its text needs more.
+/// When the bar is too narrow for that, space is given up in this order: the
+/// document type panel, the empty strip, then the unused room inside the
+/// panels. Only when the texts themselves no longer fit are they cut short.
+pub fn status_bar_panel_widths(available: u32, preferred: &[u32], content: &[u32], tail: u32) -> Vec<u32> {
+    let content_of = |index: usize| content.get(index).copied().unwrap_or(0);
+    let mut panels: Vec<u32> = preferred.iter().enumerate().map(|(index, width)| (*width).max(content_of(index))).collect();
+    let wanted: u32 = panels.iter().sum();
+
+    let (document_type, tail) = if wanted.saturating_add(tail) <= available {
+        (available - wanted - tail, tail)
+    } else {
+        (0, available.saturating_sub(wanted))
+    };
+
+    if wanted > available {
+        let needed: Vec<u32> = (0..panels.len()).map(content_of).collect();
+        let needed_total: u32 = needed.iter().sum();
+        if needed_total <= available {
+            // Take the shortfall from the unused room, in proportion to how much each panel has.
+            let spare: Vec<u32> = panels.iter().zip(&needed).map(|(width, need)| width - need).collect();
+            let taken = share_out(wanted - available, &spare);
+            for (width, cut) in panels.iter_mut().zip(taken) {
+                *width -= cut;
+            }
+        } else {
+            panels = share_out(available, &needed);
+        }
+    }
+
+    let mut widths = Vec::with_capacity(panels.len() + 2);
+    widths.push(document_type);
+    widths.extend(panels);
+    widths.push(tail);
+    widths
+}
+
+/// Splits `amount` between the entries in proportion to `weights`, in whole
+/// numbers that add up to exactly `amount` (to 0 if all weights are 0). No
+/// entry gets more than its weight when `amount` is at most the weights' sum.
+fn share_out(amount: u32, weights: &[u32]) -> Vec<u32> {
+    let total: u64 = weights.iter().map(|weight| u64::from(*weight)).sum();
+    if total == 0 {
+        return vec![0; weights.len()];
+    }
+    let mut shares = Vec::with_capacity(weights.len());
+    let mut weight_so_far: u64 = 0;
+    let mut given: u64 = 0;
+    for weight in weights {
+        weight_so_far += u64::from(*weight);
+        // Rounding the running total keeps the sum exact.
+        let through_here = u64::from(amount) * weight_so_far / total;
+        shares.push((through_here - given) as u32);
+        given = through_here;
+    }
+    shares
 }
 
 /// Formats a number with a comma between groups of three digits: 5584 -> "5,584".
@@ -209,6 +278,62 @@ mod tests {
         // Given out of order; the first ends on line 5 where the second starts.
         let ranges = [range(10, 5, 7, false), range(20, 2, 5, false)];
         assert_eq!(status_bar_texts(&status(), &ranges).position, "Ln: 1    Col: 1    Sel 2 : 30 | 6");
+    }
+
+    #[test]
+    fn overlapping_and_nested_line_ranges_are_counted_once() {
+        assert_eq!(distinct_lines_touched(&[range(1, 1, 5, false), range(1, 2, 3, false)]), 5);
+        assert_eq!(distinct_lines_touched(&[range(1, 1, 3, false), range(1, 2, 6, false)]), 6);
+        assert_eq!(distinct_lines_touched(&[range(1, 4, 4, false), range(1, 4, 4, false), range(1, 9, 9, false)]), 2);
+    }
+
+    #[test]
+    fn reversed_line_numbers_do_not_panic() {
+        let texts = status_bar_texts(&status(), &[range(7, 5, 2, false)]);
+        assert_eq!(texts.position, "Ln: 1    Col: 1    Sel: 7 | 4");
+        assert_eq!(distinct_lines_touched(&[range(1, 5, 2, true), range(1, 9, 8, false)]), 5);
+    }
+
+    // Panels after the document type: size, position, line endings, encoding, typing mode.
+    const PREFERRED: [u32; 5] = [220, 260, 110, 120, 45];
+    const CONTENT: [u32; 5] = [150, 190, 70, 50, 35];
+    const TAIL: u32 = 20;
+
+    #[test]
+    fn wide_bar_uses_notepad_plus_plus_widths() {
+        assert_eq!(status_bar_panel_widths(1260, &PREFERRED, &CONTENT, TAIL), [485, 220, 260, 110, 120, 45, 20]);
+    }
+
+    #[test]
+    fn a_panel_grows_when_its_text_needs_more_room() {
+        let content = [150, 300, 70, 50, 35];
+        assert_eq!(status_bar_panel_widths(1260, &PREFERRED, &content, TAIL), [445, 220, 300, 110, 120, 45, 20]);
+    }
+
+    #[test]
+    fn narrow_bar_gives_up_the_document_type_and_the_end_strip_first() {
+        assert_eq!(status_bar_panel_widths(765, &PREFERRED, &CONTENT, TAIL), [0, 220, 260, 110, 120, 45, 10]);
+        assert_eq!(status_bar_panel_widths(755, &PREFERRED, &CONTENT, TAIL), [0, 220, 260, 110, 120, 45, 0]);
+    }
+
+    #[test]
+    fn narrower_bar_shrinks_unused_room_but_keeps_every_text_whole() {
+        let widths = status_bar_panel_widths(600, &PREFERRED, &CONTENT, TAIL);
+        assert_eq!(widths.iter().sum::<u32>(), 600);
+        assert_eq!((widths[0], widths[6]), (0, 0));
+        for (width, needed) in widths[1..6].iter().zip(CONTENT) {
+            assert!(*width >= needed, "{widths:?}");
+        }
+        // Exactly enough room for the texts: every panel is as wide as its text.
+        assert_eq!(status_bar_panel_widths(495, &PREFERRED, &CONTENT, TAIL), [0, 150, 190, 70, 50, 35, 0]);
+    }
+
+    #[test]
+    fn bar_too_narrow_for_the_texts_cuts_them_in_proportion() {
+        let widths = status_bar_panel_widths(99, &PREFERRED, &CONTENT, TAIL);
+        assert_eq!(widths.iter().sum::<u32>(), 99);
+        assert_eq!(widths, [0, 30, 38, 14, 10, 7, 0]);
+        assert_eq!(status_bar_panel_widths(0, &PREFERRED, &CONTENT, TAIL), [0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
