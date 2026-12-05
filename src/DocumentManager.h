@@ -71,6 +71,11 @@ public:
     // for normal text.
     int language(int id) const;
     void setLanguage(int id, int language);
+    // The same, as the user's own choice: it is not second-guessed afterwards.
+    void chooseLanguage(int id, int language);
+    // Whether the language may be guessed from the text: a document without a
+    // file name that is still normal text, and not because the user said so.
+    bool wantsLanguageDetection(int id) const;
     // The document that has this file open, or 0.
     int documentForFile(int fileId) const;
     // An untouched "new N" document, the kind an opened file replaces.
@@ -103,6 +108,7 @@ private:
         int fileId = 0;
         editor_core::FileEncoding encoding = editor_core::FileEncoding::Utf8;
         int language = cmd::IDM_LANG_TEXT;
+        bool languageChosen = false;
         // View state while another document is shown.
         sptr_t anchor = 0;
         sptr_t caret = 0;

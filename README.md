@@ -84,6 +84,13 @@ Syntax highlighting (`Languages`, `languages.rs`):
 - Working so far: SQL. A language is chosen in the Language menu or by the
   file's extension when a file is opened or saved under a new name; Language >
   None (Normal Text) switches it off. Each document has its own language.
+- Text pasted into a new, empty document that is still normal text is looked
+  at, and SQL is recognised by its statements (`detect.rs`). This goes beyond
+  Notepad++. It leaves prose and other programming languages alone, never
+  overrides a language the user chose, and does not react to typing.
+- Keywords are bold as in Notepad++. Qt for WebAssembly brings only the regular
+  face of the editor font and does not fake bold for fixed-width fonts, so the
+  bold face is bundled (`resources/fonts`).
 - Adding a language whose Notepad++ setup is a plain `setLexer()` call takes a
   row in `LANGUAGES` in `tools/import_notepad_plus_plus.py` and a rerun of that
   script; languages with special handling in Notepad++ (C-like languages,

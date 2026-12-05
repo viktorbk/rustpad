@@ -33,11 +33,13 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSysInfo>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <array>
+#include <cstdint>
 #include <utility>
 
 namespace {
@@ -47,6 +49,10 @@ constexpr int kEditorFontSize = 11;
 constexpr int kTabWidth = 4;
 constexpr int kLineNumberMargin = 0;
 constexpr int kMinLineNumberDigits = 4;
+// Guessing the language of pasted text: shorter pastes are left alone, and
+// the Rust core looks at no more than the start of a long one.
+constexpr qsizetype kMinDetectionLength = 10;
+constexpr qsizetype kDetectionSampleSize = 64 * 1024;
 
 // Toolbar and tab strip geometry measured from Notepad++ at 100 % scaling.
 constexpr int kToolBarIconSize = 16;
@@ -182,6 +188,15 @@ MainWindow::MainWindow(QWidget *parent)
         if ((static_cast<int>(updated) & relevant) != 0)
             refreshUi();
     });
+    // Text put into an empty document in one go, which is what a paste is.
+    connect(m_editor, &ScintillaEditBase::modified, this,
+            [this](Scintilla::ModificationFlags type, Scintilla::Position, Scintilla::Position length,
+                   Scintilla::Position, const QByteArray &text) {
+                constexpr int pastedByUser = static_cast<int>(Scintilla::ModificationFlags::InsertText)
+                        | static_cast<int>(Scintilla::ModificationFlags::User);
+                if ((static_cast<int>(type) & pastedByUser) == pastedByUser)
+                    detectLanguageOfInsertedText(static_cast<qsizetype>(length), text);
+            });
     // A document can also become saved or unsaved without its text changing.
     connect(m_editor, &ScintillaEditBase::savePointChanged, this, [this] { refreshUi(); });
     connect(m_editor, &ScintillaEditBase::zoom, this, [this] { updateLineNumberMargin(); });
@@ -326,7 +341,7 @@ void MainWindow::registerCommands()
         const int language = static_cast<int>(command);
         m_languageCommands.append(language);
         m_commands->setCheckable(language);
-        m_commands->setHandler(language, [this, language] { m_documents->setLanguage(m_documents->currentId(), language); });
+        m_commands->setHandler(language, [this, language] { m_documents->chooseLanguage(m_documents->currentId(), language); });
     }
 }
 
@@ -371,6 +386,31 @@ void MainWindow::applyStyles(int language)
     m_editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, kLineNumberBackground);
     languages::applyStyles(*m_editor, language);
     m_styledLanguage = language;
+}
+
+// Text pasted into a new, empty document may show what language it is, so
+// that the user does not have to pick it from the Language menu.
+void MainWindow::detectLanguageOfInsertedText(qsizetype length, const QByteArray &text)
+{
+    // Typing arrives a character at a time; only text that came in one piece
+    // and makes up the whole document is looked at.
+    const int id = m_documents->currentId();
+    if (length < kMinDetectionLength || m_editor->send(SCI_GETLENGTH) != length || !m_documents->wantsLanguageDetection(id))
+        return;
+
+    // Scintilla reports the insertion while it is still making it, when the
+    // document's lexer must not be changed, and the bytes it hands over do not
+    // outlive the report: the start of the text is copied and looked at later.
+    const QByteArray sample(text.constData(), qMin(text.size(), kDetectionSampleSize));
+    QTimer::singleShot(0, this, [this, id, sample] {
+        if (!m_documents->wantsLanguageDetection(id))
+            return;
+        const auto bytes = rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(sample.constData()),
+                                                           static_cast<std::size_t>(sample.size()));
+        const int language = static_cast<int>(editor_core::detect_language(bytes));
+        if (language != cmd::IDM_LANG_TEXT)
+            m_documents->setLanguage(id, language);
+    });
 }
 
 // Settings Scintilla stores in the document rather than in the editor widget.

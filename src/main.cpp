@@ -5,6 +5,7 @@
 #endif
 
 #include <QApplication>
+#include <QFontDatabase>
 #include <QProxyStyle>
 #include <QStyleHints>
 
@@ -42,6 +43,10 @@ int main(int argc, char *argv[])
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
 
     app.setStyle(new AppStyle);
+
+    // The bold face of the editor's font; see resources/README.md.
+    if (QFontDatabase::addApplicationFont(QStringLiteral(":/editor-fonts/DejaVuSansMono-Bold.ttf")) < 0)
+        qWarning("The bold editor font could not be loaded.");
 
     QFont uiFont = app.font();
     uiFont.setPointSizeF(kUiFontPointSize);

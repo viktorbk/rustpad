@@ -17,6 +17,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -174,6 +175,44 @@ class Session {
     }
 }
 
+// --- screenshots as pixels --------------------------------------------------------
+
+// Decodes a PNG as Chrome writes it (8 bits per channel, RGB or RGBA, not
+// interlaced) into { width, height, channels, pixels }.
+function decodePng(buffer) {
+    let offset = 8;
+    let header = null;
+    const data = [];
+    while (offset < buffer.length) {
+        const length = buffer.readUInt32BE(offset);
+        const type = buffer.toString('latin1', offset + 4, offset + 8);
+        const chunk = buffer.subarray(offset + 8, offset + 8 + length);
+        if (type === 'IHDR') header = { width: chunk.readUInt32BE(0), height: chunk.readUInt32BE(4), depth: chunk[8], colour: chunk[9], interlace: chunk[12] };
+        if (type === 'IDAT') data.push(chunk);
+        offset += 12 + length;
+    }
+    if (!header || header.depth !== 8 || ![2, 6].includes(header.colour) || header.interlace !== 0) throw new Error('unexpected PNG format');
+    const channels = header.colour === 6 ? 4 : 3;
+    const stride = header.width * channels;
+    const raw = inflateSync(Buffer.concat(data));
+    const pixels = Buffer.alloc(stride * header.height);
+    for (let row = 0; row < header.height; row++) {
+        const filter = raw[row * (stride + 1)];
+        for (let column = 0; column < stride; column++) {
+            const at = row * stride + column;
+            const left = column >= channels ? pixels[at - channels] : 0;
+            const up = row > 0 ? pixels[at - stride] : 0;
+            const upLeft = row > 0 && column >= channels ? pixels[at - stride - channels] : 0;
+            const estimate = left + up - upLeft;
+            const paeth = Math.abs(estimate - left) <= Math.abs(estimate - up) && Math.abs(estimate - left) <= Math.abs(estimate - upLeft)
+                ? left : (Math.abs(estimate - up) <= Math.abs(estimate - upLeft) ? up : upLeft);
+            const predicted = [0, left, up, (left + up) >> 1, paeth][filter];
+            pixels[at] = (raw[row * (stride + 1) + 1 + column] + predicted) & 0xFF;
+        }
+    }
+    return { width: header.width, height: header.height, channels, pixels };
+}
+
 // --- input helpers ------------------------------------------------------------
 
 const MODIFIER = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
@@ -315,6 +354,16 @@ async function main() {
         const screenshot = async (name) => {
             const { data } = await session.send('Page.captureScreenshot', { format: 'png' });
             await writeFile(path.join(outDir, `${name}.png`), Buffer.from(data, 'base64'));
+        };
+        // How much of an area of the page is covered by text: the share of its pixels that are dark.
+        const inkIn = async (x, y, width, height) => {
+            const { data } = await session.send('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height, scale: 1 } });
+            const image = decodePng(Buffer.from(data, 'base64'));
+            let dark = 0;
+            for (let at = 0; at < image.pixels.length; at += image.channels) {
+                if (Math.min(image.pixels[at], image.pixels[at + 1]) < 128) dark++;
+            }
+            return dark / (image.width * image.height);
         };
 
         // Loads the app and waits for its test hooks. A page that is being
@@ -1154,6 +1203,15 @@ async function main() {
         const queryStyles = [SQL.keyword, SQL.identifier, SQL.dataType, SQL.number, SQL.lineComment];
         await input.type(query);
         await sleep(300);
+        // The word "select" as plain text, to compare with the highlighted one further down.
+        const wordArea = async () => {
+            const from = await pointAt(0, 0);
+            const to = await pointAt(6, 0);
+            const lineHeight = await sci('SCI_TEXTHEIGHT');
+            return [from.x, from.y - lineHeight / 2, to.x - from.x, lineHeight];
+        };
+        const plainWordArea = await wordArea();
+        const plainInk = await inkIn(...plainWordArea);
         check('a new document is normal text: nothing is highlighted and None is ticked in the Language menu',
             same(await stylesAt(...queryPositions), [0, 0, 0, 0, 0]) && (await documentType()) === 'Normal text file'
             && (await checked('IDM_LANG_TEXT')) && !(await checked('IDM_LANG_SQL')),
@@ -1169,6 +1227,12 @@ async function main() {
             (await sci('SCI_STYLEGETFORE', SQL.keyword)) === BLUE && (await sci('SCI_STYLEGETBOLD', SQL.keyword)) === 1
             && (await sci('SCI_STYLEGETFORE', SQL.lineComment)) === GREEN && (await sci('SCI_STYLEGETBOLD', SQL.lineComment)) === 0,
             `${await sci('SCI_STYLEGETFORE', SQL.keyword)} ${await sci('SCI_STYLEGETFORE', SQL.lineComment)}`);
+        const boldWordArea = await wordArea();
+        const boldInk = await inkIn(...boldWordArea);
+        check('keywords are drawn bold: clearly more ink than the same word in plain text',
+            plainInk > 0.05 && boldInk > plainInk * 1.15, `plain ${plainInk.toFixed(3)}, highlighted ${boldInk.toFixed(3)}`);
+        check('and bold text is as wide as plain text, so the columns stay aligned',
+            same(boldWordArea, plainWordArea), `${plainWordArea} / ${boldWordArea}`);
         check('the status bar names the language and the Language menu ticks it',
             (await until(async () => (await documentType()) === 'Structured Query Language file')) === true
             && (await checked('IDM_LANG_SQL')) && !(await checked('IDM_LANG_TEXT')), await documentType());
@@ -1331,6 +1395,65 @@ async function main() {
             check('the line-number margin widens past 9,999 lines and narrows again',
                 marginWide > marginBefore && (await until(async () => (await sci('SCI_GETMARGINWIDTHN', 0)) === marginBefore)) === true,
                 `${marginBefore} -> ${marginWide} -> ${await sci('SCI_GETMARGINWIDTHN', 0)}`);
+
+            // Text pasted into a new, empty document can show what language it is.
+            const pasteText = async (content) => {
+                await session.evaluate(`navigator.clipboard.writeText(${JSON.stringify(content)})`);
+                await input.press('v', { ctrl: true }, ['paste']);
+                await sleep(400);
+            };
+            const sqlScript = "-- The rows to move\nSELECT s.Id, s.Dato\nFROM avdekl.Statuser s\nWHERE s.IsDeleted = 0;\n";
+            const keywordStyled = async () => (await styleAt((await text()).indexOf('SELECT'))) === SQL.keyword;
+            await undoAll();
+            await reset();
+            await trigger('IDM_FILE_NEW');
+            await pasteText(sqlScript);
+            check('SQL pasted into a new document is recognised: highlighted, named in the status bar, ticked in the menu',
+                (await until(async () => (await documentType()) === 'Structured Query Language file')) === true
+                && (await until(keywordStyled)) === true && (await checked('IDM_LANG_SQL')),
+                `${await documentType()} ${JSON.stringify((await text()).slice(0, 40))}`);
+            await screenshot('16-pasted-sql');
+
+            // The user's own choice of language is not second-guessed.
+            await trigger('IDM_LANG_TEXT');
+            await input.press('a', { ctrl: true });
+            await pasteText(sqlScript);
+            check('after choosing None (Normal Text), pasting SQL again leaves the document plain',
+                (await documentType()) === 'Normal text file' && !(await keywordStyled()), await documentType());
+
+            await trigger('IDM_FILE_NEW');
+            await pasteText('Select a file from the list.\nThen press OK; that is all.\n');
+            check('ordinary text pasted into a new document stays normal text',
+                (await documentType()) === 'Normal text file' && (await text()).startsWith('Select a file'), await documentType());
+
+            await trigger('IDM_FILE_NEW');
+            await input.type('notes: ');
+            await pasteText(sqlScript);
+            check('SQL pasted into a document that already has text does not change its language',
+                (await documentType()) === 'Normal text file' && (await text()).startsWith('notes: -- The rows'),
+                `${await documentType()} ${JSON.stringify((await text()).slice(0, 30))}`);
+
+            await trigger('IDM_FILE_NEW');
+            await input.type('select * from t where id = 1;');
+            await sleep(300);
+            check('typing SQL, as opposed to pasting it, does not change the language either',
+                (await documentType()) === 'Normal text file', await documentType());
+
+            await trigger('IDM_FILE_NEW');
+            await session.evaluate(`navigator.clipboard.writeText(${JSON.stringify(sqlScript)})`);
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            check('Paste from the toolbar recognises SQL as well',
+                (await until(async () => (await documentType()) === 'Structured Query Language file')) === true
+                && (await until(keywordStyled)) === true, await documentType());
+
+            await trigger('IDM_FILE_CLOSEALL');
+            for (let question = 0; question < 6; question++) {
+                if (await until(async () => (await rect('dialogbutton:No')) !== null)) await clickOn('dialogbutton:No');
+                else break;
+            }
+            check('closing those leaves one fresh document',
+                (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true,
+                JSON.stringify(await tabs()));
         } else {
             note('clipboard and scrolling tests skipped (--no-clipboard)');
         }

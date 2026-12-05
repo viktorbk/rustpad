@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QMainWindow>
 
@@ -29,6 +30,7 @@ private:
     void configureEditor();
     void configureDocument();
     void applyStyles(int language);
+    void detectLanguageOfInsertedText(qsizetype length, const QByteArray &text);
     int lineNumberDigits() const;
     void updateLineNumberMargin();
 

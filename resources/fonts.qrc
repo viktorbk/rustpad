@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/editor-fonts">
+        <file alias="DejaVuSansMono-Bold.ttf">fonts/DejaVuSansMono-Bold.ttf</file>
+    </qresource>
+</RCC>

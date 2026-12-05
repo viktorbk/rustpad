@@ -38,6 +38,7 @@ qt_add_executable(editor
     src/MainWindow.cpp
     src/MainWindow.h
     src/generated/CommandIds.h
+    resources/fonts.qrc
     resources/icons.qrc
 )
 

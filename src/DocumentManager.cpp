@@ -297,6 +297,22 @@ void DocumentManager::setLanguage(int id, int language)
     emit changed();
 }
 
+void DocumentManager::chooseLanguage(int id, int language)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
+        return;
+    document->languageChosen = true;
+    setLanguage(id, language);
+}
+
+bool DocumentManager::wantsLanguageDetection(int id) const
+{
+    const auto document = m_documents.constFind(id);
+    return document != m_documents.constEnd() && document->untitled && !document->languageChosen
+            && document->language == cmd::IDM_LANG_TEXT;
+}
+
 // As in Notepad++, a file name that says nothing about the language leaves
 // the document's language as it is.
 void DocumentManager::useLanguageOfFile(int id, const QString &name)

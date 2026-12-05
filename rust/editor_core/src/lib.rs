@@ -4,6 +4,7 @@
 //! bridge below.
 
 mod commands;
+mod detect;
 mod documents;
 mod files;
 mod language_data;
@@ -12,6 +13,7 @@ mod menu_data;
 mod status_bar;
 
 use commands::{menu_entries, toolbar_entries};
+use detect::detect_language;
 use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
 use languages::{language_commands, language_description, language_for_file, language_setup};
@@ -218,6 +220,11 @@ mod ffi {
         fn language_description(command: u32) -> String;
 
         fn language_setup(command: u32) -> LanguageSetup;
+
+        /// Guesses the language of text that has no file name, such as text
+        /// pasted into a new document: a language command, or the normal text
+        /// command unless the signs are clear. `text` is UTF-8.
+        fn detect_language(text: &[u8]) -> u32;
 
         /// Detects a file's encoding and line endings and converts it to UTF-8.
         fn decode_file(bytes: &[u8]) -> DecodedFile;
