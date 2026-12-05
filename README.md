@@ -61,7 +61,10 @@ Files (`FileController`, `WasmFiles`):
   anything is unsaved.
 - Save All saves the changed documents that have a file. Documents that were
   never saved are left for Save As, because the browser only allows one file
-  picker per click or key press.
+  picker per click or key press; while only such documents have changes, Save
+  All is greyed out.
+- A file that is open in one tab is not written to from another: Save As and
+  Save a Copy As onto it are refused with a message, as in Notepad++.
 - Every dialog is opened without blocking and continues in a callback: Qt for
   WebAssembly cannot wait inside a nested event loop.
 - Chrome keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for itself,

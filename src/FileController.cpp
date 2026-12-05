@@ -96,6 +96,15 @@ void ask(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QS
     box->open();
 }
 
+// Like Notepad++, a file that is open in one tab is not written to from another.
+QString openElsewhereMessage(const QString &name)
+{
+    return QCoreApplication::translate("FileController",
+                                       "\"%1\" is open in another tab and was not written to.\n"
+                                       "Close that tab first, or choose another name.")
+            .arg(name);
+}
+
 } // namespace
 
 FileController::FileController(DocumentManager *documents, QWidget *window, QWidget *editor, QObject *parent)
@@ -143,9 +152,11 @@ void FileController::saveCopyAs()
 {
     const int id = m_documents->currentId();
     const QByteArray bytes = toByteArray(editor_core::encode_file(bytesOf(m_documents->text(id)), m_documents->encoding(id)));
-    wasm_files::saveAs(m_documents->title(id), bytes, false, [this](const wasm_files::SaveResult &result) {
+    wasm_files::saveAs(m_documents->title(id), bytes, false, m_documents->fileId(id), [this](const wasm_files::SaveResult &result) {
         if (result.status == wasm_files::SaveStatus::Failed)
             showError(tr("Save a Copy As"), result.error);
+        else if (result.status == wasm_files::SaveStatus::OpenElsewhere)
+            showError(tr("Save a Copy As"), openElsewhereMessage(result.name));
         finish();
     });
 }
@@ -357,7 +368,8 @@ void FileController::saveDocumentAs(int id, Done done)
         suggestedName += QStringLiteral(".txt");
 
     const QByteArray bytes = toByteArray(editor_core::encode_file(bytesOf(m_documents->text(id)), m_documents->encoding(id)));
-    wasm_files::saveAs(suggestedName, bytes, true, [this, id, done = std::move(done)](const wasm_files::SaveResult &result) {
+    wasm_files::saveAs(suggestedName, bytes, true, m_documents->fileId(id),
+                       [this, id, done = std::move(done)](const wasm_files::SaveResult &result) {
         const bool saved = result.status == wasm_files::SaveStatus::Saved;
         if (saved && m_documents->contains(id)) {
             if (const int previous = m_documents->fileId(id); previous != 0 && previous != result.fileId)
@@ -366,6 +378,8 @@ void FileController::saveDocumentAs(int id, Done done)
             m_documents->markSaved(id);
         } else if (result.status == wasm_files::SaveStatus::Failed) {
             showError(tr("Save As"), result.error);
+        } else if (result.status == wasm_files::SaveStatus::OpenElsewhere) {
+            showError(tr("Save As"), openElsewhereMessage(result.name));
         }
         done(saved);
     });

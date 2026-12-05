@@ -471,13 +471,23 @@ void MainWindow::refreshCommandStates()
     const int currentId = m_documents->currentId();
     const bool anyModified = m_documents->anyModified();
     m_commands->setEnabled(cmd::IDM_FILE_SAVE, m_documents->isModified(currentId));
-    m_commands->setEnabled(cmd::IDM_FILE_SAVEALL, anyModified);
+    // Save All saves what can be saved in place; with nothing of that kind it
+    // would do nothing, so it is not offered.
+    m_commands->setEnabled(cmd::IDM_FILE_SAVEALL, m_documents->anyModifiedWithFile());
     m_commands->setEnabled(cmd::IDM_FILE_RELOAD, m_documents->fileId(currentId) != 0);
     m_commands->setEnabled(cmd::IDM_FILE_RENAME, m_documents->isUntitled(currentId));
-    for (const auto &[encoding, command] : kEncodingCommands)
-        m_commands->setChecked(command, encoding == m_documents->encoding(currentId));
-    for (const int language : std::as_const(m_languageCommands))
-        m_commands->setChecked(language, language == m_documents->language(currentId));
+    // The ticks in the Encoding and Language menus only move when the
+    // document's encoding or language does, not on every key press.
+    if (const int encoding = static_cast<int>(m_documents->encoding(currentId)); encoding != m_tickedEncoding) {
+        for (const auto &[candidate, command] : kEncodingCommands)
+            m_commands->setChecked(command, static_cast<int>(candidate) == encoding);
+        m_tickedEncoding = encoding;
+    }
+    if (const int language = m_documents->language(currentId); language != m_tickedLanguage) {
+        for (const int candidate : std::as_const(m_languageCommands))
+            m_commands->setChecked(candidate, candidate == language);
+        m_tickedLanguage = language;
+    }
 #ifdef Q_OS_WASM
     // The browser asks before the page is left while changes are unsaved.
     if (anyModified != m_unsavedWarning) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QKeySequence>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -8,7 +9,6 @@
 #include <functional>
 
 class QAction;
-class QKeySequence;
 class QMenu;
 class QMenuBar;
 class QToolBar;
@@ -47,4 +47,6 @@ private:
     QHash<int, QString> m_keySequences;
     QHash<QString, QMenu *> m_topLevelMenus;
     QSet<int> m_handled;
+    // The shortcuts of the commands that have a handler.
+    QSet<QKeySequence> m_ownedShortcuts;
 };

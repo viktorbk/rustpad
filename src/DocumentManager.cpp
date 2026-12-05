@@ -68,10 +68,23 @@ int DocumentManager::addFileDocument(const QString &name, const QByteArray &text
 void DocumentManager::reloadDocument(int id, const QByteArray &text, editor_core::FileEncoding encoding,
                                      std::optional<int> eolMode)
 {
-    if (!contains(id))
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
         return;
-    m_documents[id].encoding = encoding;
+    document->encoding = encoding;
     withDocument(id, [&] { loadText(text, eolMode); });
+    // Where the view was belongs to the old content: the new one starts at
+    // its top, and its width is measured afresh (tracking only ever widens).
+    if (id == m_shownId) {
+        m_editor->send(SCI_SETXOFFSET, 0);
+        m_editor->send(SCI_SETSCROLLWIDTH, 1);
+    } else {
+        document->anchor = 0;
+        document->caret = 0;
+        document->firstVisibleLine = 0;
+        document->xOffset = 0;
+        document->scrollWidth = 1;
+    }
     setModified(id, false);
     emit changed();
 }
@@ -252,6 +265,12 @@ bool DocumentManager::anyModified() const
 {
     return std::any_of(m_documents.constBegin(), m_documents.constEnd(),
                        [](const Document &document) { return document.modified; });
+}
+
+bool DocumentManager::anyModifiedWithFile() const
+{
+    return std::any_of(m_documents.constBegin(), m_documents.constEnd(),
+                       [](const Document &document) { return document.modified && document.fileId != 0; });
 }
 
 QByteArray DocumentManager::text(int id)

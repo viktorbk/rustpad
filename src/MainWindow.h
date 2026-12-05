@@ -60,5 +60,8 @@ private:
     // the editor has at the moment.
     QList<int> m_languageCommands;
     int m_styledLanguage = 0;
+    // What the Encoding and Language menus have ticked; -1 before the first time.
+    int m_tickedEncoding = -1;
+    int m_tickedLanguage = -1;
     bool m_unsavedWarning = false;
 };

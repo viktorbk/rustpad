@@ -19,10 +19,25 @@ EM_JS(void, editor_files_init, (), {
         state.handles.set(id, handle);
         return id;
     };
+    // The id of the handle that stands for the same file, or 0.
+    state.idOf = async (handle) => {
+        for (const [id, known] of state.handles) {
+            if (await known.isSameEntry(handle)) return id;
+        }
+        return 0;
+    };
+    // The browser writes to a temporary file that takes the real one's place
+    // when it is closed. If writing fails, the temporary file is dropped at
+    // once and the real file is as it was.
     state.write = async (handle, bytes) => {
         const writable = await handle.createWritable();
-        await writable.write(bytes);
-        await writable.close();
+        try {
+            await writable.write(bytes);
+            await writable.close();
+        } catch (error) {
+            await writable.abort().catch(() => {});
+            throw error;
+        }
     };
     state.contentOf = async (file) => new Uint8Array(await file.arrayBuffer());
     Module.editorFiles = state;
@@ -39,13 +54,7 @@ EM_JS(void, editor_files_open, (int request), {
         const fromHandles = async (handles) => {
             const entries = [];
             for (const handle of handles) {
-                let knownId = 0;
-                for (const [id, known] of state.handles) {
-                    if (await known.isSameEntry(handle)) {
-                        knownId = id;
-                        break;
-                    }
-                }
+                const knownId = await state.idOf(handle);
                 if (knownId) {
                     entries.push({ id: knownId, alreadyOpen: 1, name: handle.name, bytes: new Uint8Array(0) });
                 } else {
@@ -67,7 +76,12 @@ EM_JS(void, editor_files_open, (int request), {
     input.addEventListener("change", async () => {
         const entries = [];
         for (const file of input.files) {
-            entries.push({ id: 0, alreadyOpen: 0, name: file.name, bytes: await state.contentOf(file) });
+            // A file that cannot be read is left out; the others still open.
+            try {
+                entries.push({ id: 0, alreadyOpen: 0, name: file.name, bytes: await state.contentOf(file) });
+            } catch (error) {
+                console.warn("Could not read " + file.name + ": " + state.message(error));
+            }
         }
         finish(entries);
     });
@@ -116,20 +130,26 @@ EM_JS(void, editor_files_text_copy, (char *buffer, int size), {
     Module.editorFiles.text = "";
 });
 
-// Results reported to editor_files_saved: 0 failed, 1 saved, 2 cancelled.
+// Results reported to editor_files_saved: 0 failed, 1 saved, 2 cancelled,
+// 3 not saved because the chosen file is open in another document.
 EM_JS(void, editor_files_save, (int request, int id, const char *data, int size), {
     const state = Module.editorFiles;
     const bytes = HEAPU8.slice(data, data + size);
     const save = async () => state.write(state.handles.get(id), bytes);
     save().then(
-        () => _editor_files_saved(request, 1, id),
+        () => {
+            state.text = "";
+            _editor_files_saved(request, 1, id);
+        },
         (error) => {
             state.text = state.message(error);
             _editor_files_saved(request, 0, 0);
         });
 });
 
-EM_JS(void, editor_files_save_as, (int request, const char *suggestedName, const char *data, int size, int keep), {
+// `ownId` is the file the document already has, or 0: choosing that one again
+// is fine, choosing the file of another document is not.
+EM_JS(void, editor_files_save_as, (int request, const char *suggestedName, const char *data, int size, int keep, int ownId), {
     const state = Module.editorFiles;
     const bytes = HEAPU8.slice(data, data + size);
     const name = UTF8ToString(suggestedName);
@@ -149,13 +169,19 @@ EM_JS(void, editor_files_save_as, (int request, const char *suggestedName, const
 
     const save = async () => {
         const handle = await window.showSaveFilePicker({ suggestedName: name });
-        await state.write(handle, bytes);
-        return handle;
+        const knownId = await state.idOf(handle);
+        const openElsewhere = knownId !== 0 && knownId !== ownId;
+        if (!openElsewhere) await state.write(handle, bytes);
+        return { handle, knownId, openElsewhere };
     };
     save().then(
-        (handle) => {
-            state.text = handle.name;
-            _editor_files_saved(request, 1, keep ? state.keep(handle) : 0);
+        (saved) => {
+            state.text = saved.handle.name;
+            if (saved.openElsewhere) {
+                _editor_files_saved(request, 3, saved.knownId);
+            } else {
+                _editor_files_saved(request, 1, keep ? (saved.knownId || state.keep(saved.handle)) : 0);
+            }
         },
         (error) => {
             // Closing the picker without choosing a file is not an error.
@@ -251,6 +277,9 @@ EMSCRIPTEN_KEEPALIVE void editor_files_saved(int request, int status, int fileId
         result.name = text;
     } else if (status == 2) {
         result.status = wasm_files::SaveStatus::Cancelled;
+    } else if (status == 3) {
+        result.status = wasm_files::SaveStatus::OpenElsewhere;
+        result.name = text;
     } else {
         result.status = wasm_files::SaveStatus::Failed;
         result.error = text.isEmpty() ? QStringLiteral("The file could not be written.") : text;
@@ -287,14 +316,14 @@ void save(int fileId, const QByteArray &bytes, std::function<void(const SaveResu
     editor_files_save(request, fileId, bytes.constData(), static_cast<int>(bytes.size()));
 }
 
-void saveAs(const QString &suggestedName, const QByteArray &bytes, bool keepFile,
+void saveAs(const QString &suggestedName, const QByteArray &bytes, bool keepFile, int ownFileId,
             std::function<void(const SaveResult &)> done)
 {
     editor_files_init();
     const int request = g_nextRequest++;
     g_saveCallbacks.insert(request, std::move(done));
     editor_files_save_as(request, suggestedName.toUtf8().constData(), bytes.constData(),
-                         static_cast<int>(bytes.size()), keepFile ? 1 : 0);
+                         static_cast<int>(bytes.size()), keepFile ? 1 : 0, ownFileId);
 }
 
 void release(int fileId)

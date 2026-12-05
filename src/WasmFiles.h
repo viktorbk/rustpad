@@ -28,11 +28,14 @@ enum class SaveStatus {
     Failed,
     Saved,
     Cancelled,
+    // Nothing was written: the chosen file is open in another document.
+    OpenElsewhere,
 };
 
 struct SaveResult {
     SaveStatus status = SaveStatus::Failed;
-    // The file the content went to, if it can be written in place later.
+    // The file the content went to, if it can be written in place later; with
+    // OpenElsewhere, the file that was chosen.
     int fileId = 0;
     QString name;
     QString error;
@@ -49,8 +52,9 @@ void read(int fileId, std::function<void(const QByteArray &bytes, const QString 
 void save(int fileId, const QByteArray &bytes, std::function<void(const SaveResult &)> done);
 
 // Lets the user choose where to save `bytes`. With `keepFile` the chosen file
-// gets a file id for later saves.
-void saveAs(const QString &suggestedName, const QByteArray &bytes, bool keepFile,
+// gets a file id for later saves. `ownFileId` is the file the document has
+// already, or 0; a file that another document has open is not written to.
+void saveAs(const QString &suggestedName, const QByteArray &bytes, bool keepFile, int ownFileId,
             std::function<void(const SaveResult &)> done);
 
 // Forgets a file id that is no longer needed.

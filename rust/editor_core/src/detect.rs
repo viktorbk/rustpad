@@ -34,12 +34,12 @@ pub fn detect_language(text: &[u8]) -> u32 {
     }
 }
 
-/// How far into the first line Notepad++ looks.
-const FIRST_LINE_BYTES: usize = 40;
+/// How far into the first line to look; a `#!` line can hold a long path.
+const FIRST_LINE_BYTES: usize = 256;
 
-/// Interpreters named on a `#!` line, in the order Notepad++ tries them.
-const SHEBANG_LANGUAGES: &[(&str, u32)] = &[
-    ("sh", id::IDM_LANG_BASH),
+/// Interpreters a `#!` line can name, by the start of the program's name
+/// ("python3.12" is Python). Any other name ending in "sh" is a shell.
+const INTERPRETERS: &[(&str, u32)] = &[
     ("python", id::IDM_LANG_PYTHON),
     ("perl", id::IDM_LANG_PERL),
     ("php", id::IDM_LANG_PHP),
@@ -57,22 +57,46 @@ const FIRST_LINE_LANGUAGES: &[(&str, u32)] = &[
     ("<?", id::IDM_LANG_PHP),
 ];
 
-/// Notepad++'s rules for a file whose name does not tell its language
-/// (`FileManager::detectLanguageFromTextBeginning`): a `#!` line naming an
-/// interpreter, or the way an XML, HTML or PHP file starts.
+/// The language of a file whose name does not tell it, going by its first
+/// line: a `#!` line naming an interpreter, or the way an XML, HTML or PHP
+/// file starts. These are the cases Notepad++ knows
+/// (`FileManager::detectLanguageFromTextBeginning`), read more carefully:
+/// Notepad++ looks for "sh", "python", ... anywhere in the `#!` line, which
+/// calls `#!/usr/share/tool/python3` a shell script, and it wants
+/// `<!DOCTYPE html` in exactly that case, which misses the usual
+/// `<!doctype html>`.
 pub fn language_from_first_line(text: &[u8]) -> u32 {
     let text = text.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(text);
     let start = text.iter().position(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n')).unwrap_or(text.len());
     let line = &text[start..text.len().min(start + FIRST_LINE_BYTES)];
     let line = &line[..line.iter().position(|byte| matches!(byte, b'\r' | b'\n')).unwrap_or(line.len())];
-    let contains = |wanted: &str| line.windows(wanted.len()).any(|window| window == wanted.as_bytes());
 
-    let found = if line.starts_with(b"#!") {
-        SHEBANG_LANGUAGES.iter().find(|(interpreter, _)| contains(interpreter))
+    let found = if let Some(command_line) = line.strip_prefix(b"#!") {
+        interpreter_language(&String::from_utf8_lossy(command_line))
     } else {
-        FIRST_LINE_LANGUAGES.iter().find(|(beginning, _)| line.starts_with(beginning.as_bytes()))
+        FIRST_LINE_LANGUAGES
+            .iter()
+            .find(|(beginning, _)| line.get(..beginning.len()).is_some_and(|start| start.eq_ignore_ascii_case(beginning.as_bytes())))
+            .map(|(_, command)| *command)
     };
-    found.map(|(_, command)| *command).filter(|command| is_language(*command)).unwrap_or(NORMAL_TEXT)
+    found.filter(|command| is_language(*command)).unwrap_or(NORMAL_TEXT)
+}
+
+/// The language of the program a `#!` line runs: the program itself, or the
+/// one `env` is asked to find ("/usr/bin/env -S python3 -u").
+fn interpreter_language(command_line: &str) -> Option<u32> {
+    let name_of = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    let mut words = command_line.split_ascii_whitespace();
+    let mut program = name_of(words.next()?);
+    if program == "env" {
+        // Options and variable assignments come before the program's name.
+        program = name_of(words.find(|word| !word.starts_with('-') && !word.contains('='))?);
+    }
+    INTERPRETERS
+        .iter()
+        .find(|(interpreter, _)| program.starts_with(interpreter))
+        .map(|(_, command)| *command)
+        .or_else(|| program.ends_with("sh").then_some(id::IDM_LANG_BASH))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -382,11 +406,35 @@ mod tests {
             ("<? echo 1;", id::IDM_LANG_PHP),
             ("<html lang=\"en\">", id::IDM_LANG_HTML),
             ("<!DOCTYPE html>\n<html>", id::IDM_LANG_HTML),
+            ("<!doctype html>\n<html>", id::IDM_LANG_HTML),
+            ("<HTML>", id::IDM_LANG_HTML),
+            // Every shell, and nothing that only has "sh" somewhere in its path.
+            ("#!/bin/sh", id::IDM_LANG_BASH),
+            ("#!/usr/bin/env zsh", id::IDM_LANG_BASH),
+            ("#! /bin/dash -e", id::IDM_LANG_BASH),
+            ("#!/usr/local/share/python3", id::IDM_LANG_PYTHON),
+            ("#!/home/ash/venv/bin/python", id::IDM_LANG_PYTHON),
+            ("#!/opt/shared/node", id::IDM_LANG_JS),
+            ("#!/usr/bin/env -S python3.12 -u", id::IDM_LANG_PYTHON),
+            ("#!/usr/bin/env LANG=C perl", id::IDM_LANG_PERL),
+            ("#!/a/very/long/path/that/goes/on/and/on/before/it/gets/to/the/bin/ruby", id::IDM_LANG_RUBY),
         ] {
             assert_eq!(language_from_first_line(text.as_bytes()), command, "{text}");
             assert_eq!(detect_language(text.as_bytes()), command, "{text}");
         }
-        for text in ["", "   ", "#!/usr/bin/awk -f", "# just a comment", "hello <?xml", "<div>", "<!doctype html>", "text\n#!/bin/bash"] {
+        for text in [
+            "",
+            "   ",
+            "#!",
+            "#!/usr/bin/awk -f",
+            "#!/usr/share/tool",
+            "#!/usr/bin/env",
+            "# just a comment",
+            "hello <?xml",
+            "<div>",
+            "<!doctype htm",
+            "text\n#!/bin/bash",
+        ] {
             assert_eq!(language_from_first_line(text.as_bytes()), NORMAL_TEXT, "{text}");
         }
     }

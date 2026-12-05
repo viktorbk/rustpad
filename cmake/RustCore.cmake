@@ -18,6 +18,10 @@ file(MAKE_DIRECTORY "${rust_bridge_include_dir}")
 
 string(REPLACE "-" "_" rust_target_env "${rust_target}")
 
+# The Rust core is always built optimized, whatever the build type of the app:
+# it is small, an unoptimized core would only slow the editor down, and its
+# debug assertions are exercised by `cargo test`.
+#
 # cargo tracks its own inputs, so it runs on every build and is a no-op when
 # nothing changed. The compiler and archiver are handed over explicitly so the
 # bridge's C++ glue is built with the same Emscripten as the rest of the app.
@@ -30,7 +34,7 @@ add_custom_target(editor_core_cargo ALL
         ${CARGO_EXECUTABLE} build --release
             --target ${rust_target}
             --manifest-path "${rust_crate_dir}/Cargo.toml"
-    BYPRODUCTS "${rust_library}"
+    BYPRODUCTS "${rust_library}" "${rust_bridge_include_dir}/editor_core/src/lib.rs.h"
     WORKING_DIRECTORY "${rust_crate_dir}"
     COMMENT "Building Rust core (cargo, ${rust_target})"
     USES_TERMINAL

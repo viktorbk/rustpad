@@ -81,6 +81,9 @@ public:
     // An untouched "new N" document, the kind an opened file replaces.
     bool isPristine(int id);
     bool anyModified() const;
+    // Whether a changed document has a file it can be saved to in place,
+    // which is what Save All saves.
+    bool anyModifiedWithFile() const;
 
     // The document's text as UTF-8.
     QByteArray text(int id);

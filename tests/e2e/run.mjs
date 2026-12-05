@@ -1029,6 +1029,24 @@ async function main() {
             (await fileHolds('notes.txt', utf8('første linje\r\nandre linje\r\ntredje\r\nfjerde'))) === true && saveKeyCancelled === true,
             `${JSON.stringify(await fileBytes('notes.txt'))} cancelled ${saveKeyCancelled}`);
 
+        // A save that fails: the message has the keyboard, and nothing is lost.
+        await input.type('x');
+        await session.evaluate(`globalThis.realCreateWritable = FileSystemFileHandle.prototype.createWritable;
+            FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException('The disk is full.', 'QuotaExceededError'); };`);
+        await trigger('IDM_FILE_SAVE');
+        const failureShown = await until(async () => (await rect('dialogbutton:OK')) !== null);
+        await sleep(200);
+        await input.press('Enter');
+        check('a save that fails says so, Enter closes the message, and the document keeps its changes',
+            Boolean(failureShown) && (await until(async () => (await rect('dialogbutton:OK')) === null)) === true
+            && (await tabNamed('notes.txt')).modified && (await text()).endsWith('fjerdex')
+            && same(await fileBytes('notes.txt'), utf8('første linje\r\nandre linje\r\ntredje\r\nfjerde')),
+            `${JSON.stringify(await tabs())} ${JSON.stringify(await text())}`);
+        await session.evaluate('FileSystemFileHandle.prototype.createWritable = realCreateWritable');
+        await input.press('z', { ctrl: true });
+        check('undoing the change makes the file count as saved again',
+            (await until(async () => !(await tabNamed('notes.txt')).modified)) === true, JSON.stringify(await tabs()));
+
         // Other encodings are converted when opened and written back as they were.
         await putFile('ansi.txt', [0x62, 0x6C, 0xE5, 0x0A]); // "blå" and a line feed in Windows-1252
         await openFiles('ansi.txt');
@@ -1087,6 +1105,20 @@ async function main() {
             && same(await tabNamed('new 1.txt'), { file: true, modified: true, title: 'new 1.txt' })
             && same(await fileBytes('new 1.txt'), utf8('draft v2')), JSON.stringify(await tabs()));
 
+        // A file that is open in one tab is not written to from another.
+        await session.evaluate("testFiles.saveName = 'notes.txt'");
+        await trigger('IDM_FILE_SAVEAS');
+        const refused = await until(async () => (await rect('dialogbutton:OK')) !== null);
+        await screenshot('17-save-as-open-file');
+        await sleep(200);
+        await input.press('Enter');
+        await until(async () => (await rect('dialogbutton:OK')) === null);
+        check('Save As onto a file that is open in another tab is refused, and that file is left alone',
+            Boolean(refused) && same(await fileBytes('notes.txt'), utf8('første linje\r\nandre linje\r\ntredje\r\nfjerde'))
+            && same(await titles(), ['notes.txt', 'ansi.txt', 'utf16.txt', 'bom.txt', 'new 1.txt'])
+            && same(await tabNamed('new 1.txt'), { file: true, modified: true, title: 'new 1.txt' }),
+            `${await titles()} ${JSON.stringify(await fileBytes('notes.txt'))}`);
+
         await showTab('bom.txt');
         await input.type('>');
         await trigger('IDM_FILE_NEW');
@@ -1099,14 +1131,29 @@ async function main() {
         check('Save All leaves a document without a file marked as changed',
             (await until(async () => same((await tabs()).tabs.filter((tab) => tab.modified).map((tab) => tab.title), ['new 1']))) === true,
             JSON.stringify(await tabs()));
+        check('and is greyed out while only documents without a file have changes, since it could save nothing',
+            (await until(async () => !(await command('IDM_FILE_SAVEALL')).enabled)) === true);
 
         // Reload and Rename
+        // A reloaded file starts afresh: the horizontal scroll range of a long
+        // line it no longer has does not stay behind.
+        await showTab('ansi.txt');
+        await putFile('ansi.txt', [0x62, 0x6C, 0xE5, ...utf8('w'.repeat(400))]);
+        await trigger('IDM_FILE_RELOAD');
+        const wideScrollRange = await until(async () => {
+            const width = await sci('SCI_GETSCROLLWIDTH');
+            return width > 2000 ? width : 0;
+        });
         await putFile('ansi.txt', utf8('now utf-8: æ'));
         await showTab('ansi.txt');
         await trigger('IDM_FILE_RELOAD');
         check('Reload from Disk reads the file again, encoding included',
             (await until(async () => (await text()) === 'now utf-8: æ')) === true && (await until(async () => (await statusBar())[4] === 'UTF-8')) === true,
             `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await sleep(300);
+        check('and the scroll range of the longer line it had before is gone',
+            wideScrollRange > 2000 && (await sci('SCI_GETSCROLLWIDTH')) < 1000 && (await sci('SCI_GETXOFFSET')) === 0,
+            `${wideScrollRange} -> ${await sci('SCI_GETSCROLLWIDTH')}`);
         await input.type('unsaved ');
         await trigger('IDM_FILE_RELOAD');
         await until(async () => (await rect('dialogbutton:No')) !== null);
@@ -1331,6 +1378,12 @@ async function main() {
             (await until(async () => (await titles()).includes('script.sql'))) === true
             && (await until(async () => same(await stylesAt(0, 7), [SQL.keyword, SQL.number]))) === true
             && (await documentType()) === 'Structured Query Language file', `${await titles()} ${await stylesAt(0, 7)}`);
+        await session.evaluate("testFiles.saveName = 'script.sql'");
+        await trigger('IDM_FILE_SAVEAS');
+        await sleep(500);
+        check('Save As onto the document\'s own file just saves it',
+            (await rect('dialogbutton:OK')) === null && (await titles()).filter((title) => title === 'script.sql').length === 1
+            && same(await tabNamed('script.sql'), { file: true, modified: false, title: 'script.sql' }), JSON.stringify(await tabs()));
         await session.evaluate("testFiles.saveName = 'script.txt'");
         await trigger('IDM_FILE_SAVEAS');
         check('and saving it under a .txt name makes it normal text again, as the name now says',

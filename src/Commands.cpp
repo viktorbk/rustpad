@@ -101,8 +101,10 @@ void Commands::setHandler(int id, std::function<void()> handler)
         return;
     connect(action, &QAction::triggered, this, [handler = std::move(handler)] { handler(); });
     if (m_keySequences.contains(id)) {
-        action->setShortcut(QKeySequence(m_keySequences.value(id)));
+        const QKeySequence shortcut(m_keySequences.value(id));
+        action->setShortcut(shortcut);
         action->setShortcutContext(Qt::WindowShortcut);
+        m_ownedShortcuts.insert(shortcut);
     }
     m_handled.insert(id);
     action->setEnabled(true);
@@ -126,13 +128,10 @@ void Commands::setChecked(int id, bool checked)
         action->setChecked(checked);
 }
 
+// Asked for every key press in the app, so it is a single lookup.
 bool Commands::ownsShortcut(const QKeySequence &keys) const
 {
-    for (int id : m_handled) {
-        if (m_keySequences.contains(id) && QKeySequence(m_keySequences.value(id)) == keys)
-            return true;
-    }
-    return false;
+    return m_ownedShortcuts.contains(keys);
 }
 
 QAction *Commands::action(int id) const
