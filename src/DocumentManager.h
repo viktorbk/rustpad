@@ -9,6 +9,7 @@
 #include <QObject>
 
 #include <functional>
+#include <optional>
 
 class DocumentTabBar;
 class ScintillaEditBase;
@@ -16,6 +17,9 @@ class ScintillaEditBase;
 // The open documents. One editor widget shows them all: each tab owns a
 // Scintilla document, and selecting a tab points the editor at that document
 // and restores where the caret and the scroll position were.
+//
+// Documents are identified by an id that stays the same while tabs come and
+// go. This class never asks the user anything; FileController does that.
 class DocumentManager : public QObject
 {
     Q_OBJECT
@@ -26,46 +30,89 @@ public:
     DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabBar,
                     std::function<void()> configureDocument, QObject *parent = nullptr);
 
-    void newDocument();
+    // A new empty document named "new N". Returns its id.
+    int newDocument();
 
-    // These ask before discarding documents with unsaved changes.
-    void requestCloseCurrent();
-    void requestClose(int tabIndex);
-    void requestClose(editor_core::CloseScope scope);
+    // A document holding the content of a file. `text` is UTF-8; `eolMode` is
+    // the Scintilla line-ending mode, or empty to keep the default. `fileId`
+    // identifies the file for saving in place (0 if that is not possible).
+    int addFileDocument(const QString &name, const QByteArray &text, editor_core::FileEncoding encoding,
+                        std::optional<int> eolMode, int fileId);
 
-    void activate(int tabIndex);
+    // Replaces the content of a document with what its file holds now.
+    void reloadDocument(int id, const QByteArray &text, editor_core::FileEncoding encoding, std::optional<int> eolMode);
+
+    // Closes without asking. Closing every document leaves a fresh "new 1".
+    void close(QList<int> ids);
+
+    void activate(int id);
+    void activateTab(int tabIndex);
     void activateNext();
     void activatePrevious();
 
     int count() const;
     int currentIndex() const;
-    QString title(int tabIndex) const;
-    bool isModified(int tabIndex) const;
+    int currentId() const;
+    int idAt(int tabIndex) const;
+    int indexOf(int id) const;
+    QList<int> ids() const; // in tab order
+    bool contains(int id) const;
+
+    QString title(int id) const;
+    bool isModified(int id) const;
+    // No file name yet: a "new N" document, renamed or not.
+    bool isUntitled(int id) const;
+    int fileId(int id) const;
+    editor_core::FileEncoding encoding(int id) const;
+    // The document that has this file open, or 0.
+    int documentForFile(int fileId) const;
+    // An untouched "new N" document, the kind an opened file replaces.
+    bool isPristine(int id);
+    bool anyModified() const;
+
+    // The document's text as UTF-8.
+    QByteArray text(int id);
+
+    void setTitle(int id, const QString &title);
+    // The document now belongs to this file (after Save As).
+    void setFile(int id, const QString &name, int fileId);
+    // The document's content is what its file holds.
+    void markSaved(int id);
 
     // Call after the editor's content may have changed: updates the saved or
-    // unsaved state of the current document.
+    // unsaved state of the shown document.
     void refreshModifiedState();
 
 signals:
-    // Another document is shown, or the set of documents changed.
+    // Another document is shown, or the set or state of documents changed.
     void changed();
 
 private:
     struct Document {
         sptr_t pointer = 0;
         quint32 untitledNumber = 0;
+        bool untitled = true;
         bool modified = false;
+        int fileId = 0;
+        editor_core::FileEncoding encoding = editor_core::FileEncoding::Utf8;
         // View state while another document is shown.
         sptr_t anchor = 0;
         sptr_t caret = 0;
         sptr_t firstVisibleLine = 0;
         sptr_t xOffset = 0;
+        // Width of the horizontal scroll range Scintilla has measured so far.
+        sptr_t scrollWidth = 1;
     };
 
-    int documentId(int tabIndex) const;
+    int createDocument(const QString &title, quint32 untitledNumber);
+    void loadText(const QByteArray &text, std::optional<int> eolMode);
     void showDocument(int tabIndex);
-    void requestClose(QList<int> tabIndexes);
-    void closeNow(QList<int> tabIndexes);
+    void rememberViewState(Document &document) const;
+    void restoreViewState(const Document &document) const;
+    // Runs `action` with the editor pointing at the document, then puts the
+    // shown document back.
+    void withDocument(int id, const std::function<void()> &action);
+    void setModified(int id, bool modified);
 
     ScintillaEditBase *m_editor;
     DocumentTabBar *m_tabBar;
@@ -73,4 +120,6 @@ private:
     QHash<int, Document> m_documents;
     int m_nextId = 1;
     int m_shownId = 0;
+    // The editor temporarily points at a document other than the shown one.
+    bool m_editorLent = false;
 };

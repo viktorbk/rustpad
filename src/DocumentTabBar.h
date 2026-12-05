@@ -32,9 +32,12 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void tabRemoved(int index) override;
+    void tabLayoutChange() override;
 
 private:
     void updateCloseButtons();
+    void positionCloseButtons();
+    QRect contentRect(int index, bool active) const;
     void paintTab(QPainter &painter, int index, bool active) const;
 
     QIcon m_savedIcon;

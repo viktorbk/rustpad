@@ -6,6 +6,7 @@
 #include "EditorStatus.h"
 #include "EditorStatusBar.h"
 #include "EditorWidget.h"
+#include "FileController.h"
 #include "generated/CommandIds.h"
 
 #ifdef EDITOR_TEST_HOOKS
@@ -13,22 +14,30 @@
 #endif
 #ifdef Q_OS_WASM
 #include "WasmBrowser.h"
+#include "WasmFiles.h"
 #endif
 
 #include <Scintilla.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QByteArray>
 #include <QClipboard>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSysInfo>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <array>
+#include <utility>
 
 namespace {
 
@@ -54,6 +63,29 @@ constexpr int kLineNumberBackground = 0xE4E4E4;
 const QColor kBarBackground(0xFF, 0xFF, 0xFF);
 const QColor kToolBarEdge(0xDC, 0xDC, 0xDC);
 const QColor kTabStripBackground(0xF0, 0xF0, 0xF0);
+
+// The Encoding menu entry that stands for each file encoding.
+const std::array<std::pair<editor_core::FileEncoding, int>, 5> kEncodingCommands = {{
+    {editor_core::FileEncoding::Ansi, cmd::IDM_FORMAT_ANSI},
+    {editor_core::FileEncoding::Utf8, cmd::IDM_FORMAT_AS_UTF_8},
+    {editor_core::FileEncoding::Utf8Bom, cmd::IDM_FORMAT_UTF_8},
+    {editor_core::FileEncoding::Utf16BeBom, cmd::IDM_FORMAT_UTF_16BE},
+    {editor_core::FileEncoding::Utf16LeBom, cmd::IDM_FORMAT_UTF_16LE},
+}};
+
+// Line endings for new documents, and for files that have none yet: those of
+// the system the app runs on, which in a browser is the browser's system.
+int defaultEolMode()
+{
+#ifdef Q_OS_WASM
+    const QByteArray platform = wasm_browser::platformName().toUtf8();
+#else
+    const QByteArray platform = QSysInfo::kernelType().toUtf8();
+#endif
+    const editor_core::EolMode mode =
+            editor_core::default_eol_mode(rust::Str(platform.constData(), static_cast<std::size_t>(platform.size())));
+    return mode == editor_core::EolMode::Windows ? SC_EOL_CRLF : SC_EOL_LF;
+}
 
 void fillWith(QWidget *widget, const QColor &colour)
 {
@@ -129,6 +161,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     configureEditor();
     m_documents = new DocumentManager(m_editor, m_tabBar, [this] { configureDocument(); }, this);
+    m_files = new FileController(m_documents, this, m_editor, this);
+    connect(m_tabBar, &DocumentTabBar::closeRequested, this, [this](int tabIndex) { m_files->requestCloseTab(tabIndex); });
+    connect(m_tabBar, &DocumentTabBar::newTabRequested, this, [this] { m_documents->newDocument(); });
     registerCommands();
 
     // Scintilla reports changes of content, caret or selection here, and also
@@ -138,6 +173,8 @@ MainWindow::MainWindow(QWidget *parent)
         if ((static_cast<int>(updated) & relevant) != 0)
             refreshUi();
     });
+    // A document can also become saved or unsaved without its text changing.
+    connect(m_editor, &ScintillaEditBase::savePointChanged, this, [this] { refreshUi(); });
     connect(m_editor, &ScintillaEditBase::zoom, this, [this] { updateLineNumberMargin(); });
     connect(m_documents, &DocumentManager::changed, this, [this] { refreshUi(); });
     refreshUi();
@@ -146,8 +183,26 @@ MainWindow::MainWindow(QWidget *parent)
     test_hooks::install({m_editor, m_statusBar, m_commands, menuBar(), m_toolBar, m_tabBar, m_documents,
                          m_newButton, m_listButton, m_closeButton});
 #endif
+#ifdef Q_OS_WASM
+    qApp->installEventFilter(this);
+#endif
 
     m_editor->setFocus();
+}
+
+// A greyed-out command does not react to its shortcut, and the key would then
+// fall through to the browser: Ctrl+S with nothing to save would open the
+// browser's "save page" dialog, Ctrl+R would reload the page. The shortcuts of
+// working commands therefore stay with the app whether or not they can run.
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+#ifdef Q_OS_WASM
+    if (event->type() == QEvent::KeyPress
+        && m_commands->ownsShortcut(QKeySequence(static_cast<QKeyEvent *>(event)->keyCombination()))) {
+        wasm_browser::cancelBrowserDefaultForCurrentKey();
+    }
+#endif
+    return QMainWindow::eventFilter(watched, event);
 }
 
 // The three buttons at the right end of Notepad++'s menu bar: new document,
@@ -167,12 +222,14 @@ void MainWindow::buildMenuBarButtons()
         layout->addWidget(button);
 
     connect(m_newButton, &QToolButton::clicked, this, [this] { m_documents->newDocument(); });
-    connect(m_closeButton, &QToolButton::clicked, this, [this] { m_documents->requestCloseCurrent(); });
+    connect(m_closeButton, &QToolButton::clicked, this, [this] { m_files->requestCloseCurrent(); });
     connect(m_listButton, &QToolButton::clicked, this, [this] {
         auto *menu = new QMenu(this);
         menu->setAttribute(Qt::WA_DeleteOnClose);
         fillDocumentList(menu, false);
-        menu->popup(m_listButton->mapToGlobal(QPoint(0, m_listButton->height())));
+        // The button is at the window's right edge, so the list hangs to its left.
+        const int left = m_listButton->width() - menu->sizeHint().width();
+        menu->popup(m_listButton->mapToGlobal(QPoint(left, m_listButton->height())));
     });
 
     menuBar()->setCornerWidget(corner, Qt::TopRightCorner);
@@ -187,12 +244,19 @@ void MainWindow::registerCommands()
 
     // File
     m_commands->setHandler(cmd::IDM_FILE_NEW, [this] { m_documents->newDocument(); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSE, [this] { m_documents->requestCloseCurrent(); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL, [this] { m_documents->requestClose(CloseScope::All); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_BUT_CURRENT, [this] { m_documents->requestClose(CloseScope::AllButActive); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TOLEFT, [this] { m_documents->requestClose(CloseScope::ToLeft); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TORIGHT, [this] { m_documents->requestClose(CloseScope::ToRight); });
-    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_UNCHANGED, [this] { m_documents->requestClose(CloseScope::Unchanged); });
+    m_commands->setHandler(cmd::IDM_FILE_OPEN, [this] { m_files->open(); });
+    m_commands->setHandler(cmd::IDM_FILE_RELOAD, [this] { m_files->reload(); });
+    m_commands->setHandler(cmd::IDM_FILE_SAVE, [this] { m_files->save(); });
+    m_commands->setHandler(cmd::IDM_FILE_SAVEAS, [this] { m_files->saveAs(); });
+    m_commands->setHandler(cmd::IDM_FILE_SAVECOPYAS, [this] { m_files->saveCopyAs(); });
+    m_commands->setHandler(cmd::IDM_FILE_SAVEALL, [this] { m_files->saveAll(); });
+    m_commands->setHandler(cmd::IDM_FILE_RENAME, [this] { m_files->rename(); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSE, [this] { m_files->requestCloseCurrent(); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL, [this] { m_files->requestClose(CloseScope::All); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_BUT_CURRENT, [this] { m_files->requestClose(CloseScope::AllButActive); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TOLEFT, [this] { m_files->requestClose(CloseScope::ToLeft); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_TORIGHT, [this] { m_files->requestClose(CloseScope::ToRight); });
+    m_commands->setHandler(cmd::IDM_FILE_CLOSEALL_UNCHANGED, [this] { m_files->requestClose(CloseScope::Unchanged); });
 
     // Edit
     editorCommand(cmd::IDM_EDIT_UNDO, SCI_UNDO);
@@ -244,11 +308,11 @@ void MainWindow::registerCommands()
     // ?
     m_commands->setHandler(cmd::IDM_ABOUT, [this] { showAbout(); });
 
-    // Shown as the current choice although the other choices do not work yet.
-    for (int current : {cmd::IDM_FORMAT_AS_UTF_8, cmd::IDM_LANG_TEXT}) {
-        m_commands->setCheckable(current);
-        m_commands->setChecked(current, true);
-    }
+    // Shown as the current choice although choosing another does not work yet.
+    for (const auto &[encoding, command] : kEncodingCommands)
+        m_commands->setCheckable(command);
+    m_commands->setCheckable(cmd::IDM_LANG_TEXT);
+    m_commands->setChecked(cmd::IDM_LANG_TEXT, true);
 }
 
 void MainWindow::configureEditor()
@@ -286,8 +350,11 @@ void MainWindow::configureEditor()
 // Settings Scintilla stores in the document rather than in the editor widget.
 void MainWindow::configureDocument()
 {
+    static const int eolMode = defaultEolMode();
     m_editor->send(SCI_SETCODEPAGE, SC_CP_UTF8);
     m_editor->send(SCI_SETTABWIDTH, kTabWidth);
+    // A file that is opened replaces this with the line endings it has.
+    m_editor->send(SCI_SETEOLMODE, static_cast<uptr_t>(eolMode));
 }
 
 // Digits the line-number margin has to show: those of the last line number,
@@ -319,7 +386,7 @@ void MainWindow::refreshUi()
 
 void MainWindow::refreshStatusBar()
 {
-    m_statusBar->showTexts(statusBarTexts(*m_editor));
+    m_statusBar->showTexts(statusBarTexts(*m_editor, m_documents->encoding(m_documents->currentId())));
 }
 
 void MainWindow::refreshCommandStates()
@@ -330,6 +397,23 @@ void MainWindow::refreshCommandStates()
     m_commands->setEnabled(cmd::IDM_EDIT_CUT, hasSelection);
     m_commands->setEnabled(cmd::IDM_EDIT_COPY, hasSelection);
     m_commands->setEnabled(cmd::IDM_EDIT_DELETE, hasSelection);
+
+    // Like Notepad++, Save is only offered for a document with changes.
+    const int currentId = m_documents->currentId();
+    const bool anyModified = m_documents->anyModified();
+    m_commands->setEnabled(cmd::IDM_FILE_SAVE, m_documents->isModified(currentId));
+    m_commands->setEnabled(cmd::IDM_FILE_SAVEALL, anyModified);
+    m_commands->setEnabled(cmd::IDM_FILE_RELOAD, m_documents->fileId(currentId) != 0);
+    m_commands->setEnabled(cmd::IDM_FILE_RENAME, m_documents->isUntitled(currentId));
+    for (const auto &[encoding, command] : kEncodingCommands)
+        m_commands->setChecked(command, encoding == m_documents->encoding(currentId));
+#ifdef Q_OS_WASM
+    // The browser asks before the page is left while changes are unsaved.
+    if (anyModified != m_unsavedWarning) {
+        m_unsavedWarning = anyModified;
+        wasm_files::setUnsavedWarning(anyModified);
+    }
+#endif
 
     const int count = m_documents->count();
     const int current = m_documents->currentIndex();
@@ -347,8 +431,8 @@ void MainWindow::refreshCommandStates()
 // "new 1 - Editor", with a leading star while the document has unsaved changes.
 void MainWindow::refreshTitle()
 {
-    const int current = m_documents->currentIndex();
-    if (current < 0)
+    const int current = m_documents->currentId();
+    if (current == 0)
         return;
     const QString title = QStringLiteral("%1%2 - %3")
             .arg(m_documents->isModified(current) ? QStringLiteral("*") : QString(),
@@ -364,10 +448,11 @@ void MainWindow::refreshTitle()
 void MainWindow::fillDocumentList(QMenu *menu, bool numbered)
 {
     for (int tab = 0; tab < m_documents->count(); ++tab) {
-        QString text = m_documents->title(tab).replace(QLatin1Char('&'), QLatin1String("&&"));
+        const int id = m_documents->idAt(tab);
+        QString text = m_documents->title(id).replace(QLatin1Char('&'), QLatin1String("&&"));
         if (numbered)
             text = (tab < 9 ? QStringLiteral("&%1: %2") : QStringLiteral("%1: %2")).arg(tab + 1).arg(text);
-        QAction *entry = menu->addAction(text, this, [this, tab] { m_documents->activate(tab); });
+        QAction *entry = menu->addAction(text, this, [this, id] { m_documents->activate(id); });
         entry->setCheckable(true);
         entry->setChecked(tab == m_documents->currentIndex());
     }
@@ -378,9 +463,20 @@ void MainWindow::paste()
 #ifdef Q_OS_WASM
     // Without a Ctrl+V key press the browser hands over nothing by itself, so
     // the text is fetched first and then pasted through Scintilla as usual.
-    wasm_browser::readClipboardText([this](const QString &text) {
-        if (!text.isNull())
-            QGuiApplication::clipboard()->setText(text);
+    // The answer can take a while when the browser asks for permission first.
+    const int document = m_documents->currentId();
+    wasm_browser::readClipboardText([this, document](const QString &text) {
+        // The text was meant for the document shown when Paste was chosen, and
+        // not for one that sits behind a dialog opened in the meantime.
+        if (m_documents->currentId() != document || QApplication::activeModalWidget())
+            return;
+        if (text.isNull()) {
+            // Pasting what Qt last saw instead could insert long outdated text.
+            showNotice(tr("Paste"), tr("The browser did not allow this page to read the clipboard.\n"
+                                       "Press Ctrl+V to paste instead."));
+            return;
+        }
+        QGuiApplication::clipboard()->setText(text);
         m_editor->send(SCI_PASTE);
         m_editor->setFocus();
     });
@@ -391,16 +487,20 @@ void MainWindow::paste()
 
 void MainWindow::showAbout()
 {
-    // Opened without blocking: Qt for WebAssembly cannot wait in a nested event loop.
-    auto *box = new QMessageBox(
-            QMessageBox::Information, tr("About"),
-            tr("%1 (working title)\n\n"
-               "A text editor for the browser in the style of Notepad++. It is an independent project and not "
-               "part of Notepad++.\n\n"
-               "Built with Qt, Scintilla and Lexilla. The menu structure and the icons come from Notepad++.\n"
-               "Licensed under the GNU General Public License, version 3.")
-                    .arg(QLatin1String(kAppName)),
-            QMessageBox::Ok, this);
+    showNotice(tr("About"),
+               tr("%1 (working title)\n\n"
+                  "A text editor for the browser in the style of Notepad++. It is an independent project and not "
+                  "part of Notepad++.\n\n"
+                  "Built with Qt, Scintilla and Lexilla. The menu structure and the icons come from Notepad++.\n"
+                  "Licensed under the GNU General Public License, version 3.")
+                       .arg(QLatin1String(kAppName)));
+}
+
+// A message with an OK button. It is opened without blocking: Qt for
+// WebAssembly cannot wait in a nested event loop.
+void MainWindow::showNotice(const QString &title, const QString &text)
+{
+    auto *box = new QMessageBox(QMessageBox::Information, title, text, QMessageBox::Ok, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     connect(box, &QMessageBox::finished, this, [this] { m_editor->setFocus(); });
     box->open();

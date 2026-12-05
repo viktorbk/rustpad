@@ -11,10 +11,10 @@ A Notepad++-style text editor that runs in the browser as WebAssembly.
 
 ## Status
 
-A small text editor: one editor filling the window, with typing, keyboard
-navigation and selection, mouse selection, undo/redo, clipboard, line numbers,
-resizing and high-DPI rendering. No files, tabs, menus or syntax highlighting
-yet.
+A text editor with typing, keyboard navigation and selection, mouse selection,
+undo/redo, clipboard, line numbers, resizing and high-DPI rendering, plus the
+status bar, menu bar, toolbar, tabs and file handling described below. No
+syntax highlighting, search or settings yet.
 
 Status bar with Notepad++'s six panels: document type, length and line count,
 caret line/column with position or selection size, line endings, encoding and
@@ -34,21 +34,47 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   toolbar and tab icons land in `resources/icons`. `commands.rs` applies what
   differs here (browser-safe shortcuts, entries about Notepad++ itself hidden).
 - A command is greyed out until `MainWindow::registerCommands` gives it a
-  handler. Working so far: File > New, Close, Close All and Close Multiple
+  handler. Working so far: File > New, Open, Reload from Disk, Save, Save As,
+  Save a Copy As, Save All, Rename, Close, Close All and Close Multiple
   Documents; Edit > Undo, Redo, Cut, Copy, Paste, Delete, Select All; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
   the Window document list; ? > About.
 - Each tab is a Scintilla document shown in the one editor widget
   (`DocumentManager`); caret, selection, scroll position and undo history are
   kept per document. New documents are named "new N" with the lowest free
-  number (`documents.rs`). Closing a changed document asks first, since nothing
-  can be saved yet.
+  number (`documents.rs`).
+
+Files (`FileController`, `WasmFiles`):
+
+- In Chrome and Edge, files are opened and saved in place through the File
+  System Access API; the browser asks for permission the first time a file is
+  written. Other browsers get an upload field for Open and a download for
+  Save.
+- The editor always holds UTF-8. `files.rs` in the Rust core detects a file's
+  encoding (UTF-8, UTF-8 with BOM, UTF-16 LE/BE with BOM, otherwise ANSI as
+  Windows-1252) and its line endings when it is opened, and converts back when
+  it is saved, so a file keeps the encoding and line endings it had.
+- A new document, and a file without any line ending yet, gets the line
+  endings of the system the browser runs on: Windows (CR LF) on Windows, Unix
+  (LF) everywhere else (`default_eol_mode` in `documents.rs`).
+- Closing a changed document asks "Save file?" (Yes/No/Cancel), one document
+  at a time. The page also warns before it is closed or reloaded while
+  anything is unsaved.
+- Save All saves the changed documents that have a file. Documents that were
+  never saved are left for Save As, because the browser only allows one file
+  picker per click or key press.
+- Every dialog is opened without blocking and continues in a callback: Qt for
+  WebAssembly cannot wait inside a nested event loop.
 - Chrome keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for itself,
   so New, Close, Close All and Next/Previous Tab use Ctrl+Alt+N, Ctrl+Alt+W,
-  Ctrl+Alt+Shift+W and Ctrl+Alt+Page down/up.
+  Ctrl+Alt+Shift+W and Ctrl+Alt+Page down/up. The other shortcuts are
+  Notepad++'s (Ctrl+O, Ctrl+S, Ctrl+Alt+S, Ctrl+Shift+S, Ctrl+R) and stay with
+  the app even while their command is greyed out, so Ctrl+S with nothing to
+  save does not open the browser's own save dialog.
 - Paste from the menu or toolbar reads the clipboard through the browser's
   asynchronous clipboard API, which may ask for permission once; Ctrl+V does
-  not need it.
+  not need it. If the browser refuses, a message says so and nothing is
+  pasted.
 
 Browser-specific behaviour worth knowing:
 

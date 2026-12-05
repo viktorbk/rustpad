@@ -29,7 +29,8 @@ struct Subjects {
 // read the app's state and find where to click:
 //   text(), send(message, wParam, lParam), statusBar()   editor and status bar
 //   statusBarPanels()         [{text, width, neededWidth}] for the six panels
-//   tabs()                    {current, tabs: [{title, modified}]}
+//   tabs()                    {current, tabs: [{title, modified, file}]}; `file` says
+//                             whether the document can be saved back to its file
 //   command(id)               {enabled, checked, text} or null
 //   trigger(id)               runs a command as its menu item would
 //   rect(what)                [x, y, width, height] in page coordinates, or null, for

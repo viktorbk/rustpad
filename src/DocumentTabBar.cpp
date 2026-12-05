@@ -92,6 +92,35 @@ void DocumentTabBar::updateCloseButtons()
             button->setEnabled(active);
         }
     }
+    positionCloseButtons();
+}
+
+// The part of a tab that holds icon, title and close button: the body is
+// narrower than the tab's cell by the gap, and the content starts below the
+// top edge (and below the orange bar on the active tab).
+QRect DocumentTabBar::contentRect(int index, bool active) const
+{
+    const QRect body = tabRect(index).adjusted(0, active ? 0 : kInactiveTopInset, active ? -2 : -kTabGap, 0);
+    const int top = body.top() + (active ? kActiveBarTop + kActiveBarHeight : 2);
+    return QRect(body.left(), top, body.width(), body.bottom() - top + 1);
+}
+
+// QTabBar centres a tab's button in the whole tab; the title sits lower, in
+// the content part, and the button has to line up with it.
+void DocumentTabBar::positionCloseButtons()
+{
+    for (int tab = 0; tab < count(); ++tab) {
+        if (QWidget *button = tabButton(tab, QTabBar::RightSide)) {
+            const QRect content = contentRect(tab, tab == currentIndex());
+            button->move(button->x(), content.top() + (content.height() - button->height()) / 2);
+        }
+    }
+}
+
+void DocumentTabBar::tabLayoutChange()
+{
+    QTabBar::tabLayoutChange();
+    positionCloseButtons();
 }
 
 QSize DocumentTabBar::tabSizeHint(int index) const
@@ -132,8 +161,7 @@ void DocumentTabBar::paintTab(QPainter &painter, int index, bool active) const
         painter.fillRect(body.left(), body.top() + kActiveBarTop, body.width(), kActiveBarHeight, kActiveBar);
 
     // Content is centred in the part below the top edge (and the orange bar).
-    const int contentTop = body.top() + (active ? kActiveBarTop + kActiveBarHeight : 2);
-    const QRect content(body.left() + kLeftPadding, contentTop, body.width() - kLeftPadding, body.bottom() - contentTop + 1);
+    const QRect content = contentRect(index, active).adjusted(kLeftPadding, 0, 0, 0);
 
     const QRect iconRect(content.left(), content.top() + (content.height() - kIconSize) / 2, kIconSize, kIconSize);
     tabIcon(index).paint(&painter, iconRect);

@@ -26,7 +26,7 @@ std::size_t toSize(sptr_t value)
 
 } // namespace
 
-editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor)
+editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor, editor_core::FileEncoding encoding)
 {
     const sptr_t caret = editor.send(SCI_GETCURRENTPOS);
 
@@ -38,22 +38,28 @@ editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor)
     status.caret_column = toSize(editor.send(SCI_GETCOLUMN, caret));
     status.rectangular_selection = editor.send(SCI_SELECTIONISRECTANGLE) != 0;
     status.eol_mode = eolMode(editor.send(SCI_GETEOLMODE));
+    status.encoding = encoding;
     status.overtype = editor.send(SCI_GETOVERTYPE) != 0;
 
     const sptr_t selectionCount = editor.send(SCI_GETSELECTIONS);
     std::vector<editor_core::SelectionRange> selections;
     selections.reserve(toSize(selectionCount));
+    // With very many selections, or a column selection, the status bar does
+    // not count lines, and three more calls per selection can be saved.
+    const bool linesMatter = editor_core::selection_lines_matter(toSize(selectionCount), status.rectangular_selection);
     for (sptr_t index = 0; index < selectionCount; ++index) {
         const sptr_t start = editor.send(SCI_GETSELECTIONNSTART, index);
         const sptr_t end = editor.send(SCI_GETSELECTIONNEND, index);
-        const sptr_t lastLine = editor.send(SCI_LINEFROMPOSITION, end);
 
-        editor_core::SelectionRange range;
+        editor_core::SelectionRange range{};
         // Counting characters walks the text, so skip it for a bare caret.
         range.char_count = start == end ? 0 : toSize(editor.send(SCI_COUNTCHARACTERS, start, end));
-        range.first_line = toSize(editor.send(SCI_LINEFROMPOSITION, start));
-        range.last_line = toSize(lastLine);
-        range.ends_at_line_start = editor.send(SCI_POSITIONFROMLINE, lastLine) == end;
+        if (linesMatter) {
+            const sptr_t lastLine = editor.send(SCI_LINEFROMPOSITION, end);
+            range.first_line = toSize(editor.send(SCI_LINEFROMPOSITION, start));
+            range.last_line = toSize(lastLine);
+            range.ends_at_line_start = editor.send(SCI_POSITIONFROMLINE, lastLine) == end;
+        }
         selections.push_back(range);
     }
 

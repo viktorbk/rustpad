@@ -5,20 +5,44 @@
 
 mod commands;
 mod documents;
+mod files;
 mod menu_data;
 mod status_bar;
 
 use commands::{menu_entries, toolbar_entries};
-use documents::{tabs_to_close, untitled_name};
-use status_bar::{status_bar_panel_widths, status_bar_texts};
+use documents::{default_eol_mode, tabs_to_close, untitled_name};
+use files::{decode_file, encode_file};
+use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 
 #[cxx::bridge(namespace = "editor_core")]
 mod ffi {
     /// Line-ending convention of the document.
+    #[derive(Debug, PartialEq, Eq)]
     enum EolMode {
         Windows,
         Macintosh,
         Unix,
+    }
+
+    /// Character encoding of a document's file.
+    #[derive(Debug, PartialEq, Eq)]
+    enum FileEncoding {
+        Utf8,
+        Utf8Bom,
+        Utf16BeBom,
+        Utf16LeBom,
+        /// Windows-1252.
+        Ansi,
+    }
+
+    /// A file's content as the editor holds it.
+    struct DecodedFile {
+        /// The text as UTF-8, without a byte order mark.
+        text: Vec<u8>,
+        encoding: FileEncoding,
+        /// Kind of the first line ending; meaningless without one.
+        eol: EolMode,
+        has_line_ending: bool,
     }
 
     /// One selection range as reported by the editing component.
@@ -47,6 +71,7 @@ mod ffi {
         /// Whether the selection is a rectangular (column) selection.
         rectangular_selection: bool,
         eol_mode: EolMode,
+        encoding: FileEncoding,
         overtype: bool,
     }
 
@@ -110,6 +135,10 @@ mod ffi {
         /// `selections` holds every selection range, in any order.
         fn status_bar_texts(status: &EditorStatus, selections: &[SelectionRange]) -> StatusBarTexts;
 
+        /// Whether `status_bar_texts` uses the line fields of the selection
+        /// ranges for this many selections; if not they can be left at zero.
+        fn selection_lines_matter(selection_count: usize, rectangular_selection: bool) -> bool;
+
         /// Widths of the status bar panels for a bar `available` pixels wide:
         /// the document type panel, one entry per panel in `preferred`, then
         /// the empty strip at the end. `content` is what each text needs.
@@ -121,7 +150,17 @@ mod ffi {
         /// Name for a new document, given the numbers of the open "new N" documents.
         fn untitled_name(used_numbers: &[u32]) -> UntitledName;
 
+        /// Line endings for a new document, given the name of the system the
+        /// app runs on: Windows (CR LF) on Windows, otherwise Unix (LF).
+        fn default_eol_mode(platform: &str) -> EolMode;
+
         /// Tab indexes to close, highest first. `modified` has one flag per tab.
         fn tabs_to_close(scope: CloseScope, active: usize, modified: &[bool]) -> Vec<usize>;
+
+        /// Detects a file's encoding and line endings and converts it to UTF-8.
+        fn decode_file(bytes: &[u8]) -> DecodedFile;
+
+        /// Converts the editor's UTF-8 text to the bytes to store in a file.
+        fn encode_file(text: &[u8], encoding: FileEncoding) -> Vec<u8>;
     }
 }

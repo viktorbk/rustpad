@@ -6,7 +6,9 @@
 
 #include <emscripten.h>
 
-EM_JS_DEPS(editor_wasm_browser, "$UTF8ToString,$stringToUTF8,$lengthBytesUTF8");
+#include <cstdlib>
+
+EM_JS_DEPS(editor_wasm_browser, "$UTF8ToString,$stringToUTF8,$lengthBytesUTF8,$stringToNewUTF8");
 
 // The listener runs in the capture phase, so it sees the event before Qt does;
 // cancelling the default does not stop the event from reaching Qt. The event
@@ -53,6 +55,14 @@ EM_JS(void, editor_set_page_title, (const char *title), {
     document.title = UTF8ToString(title);
 });
 
+// Chromium names the system in userAgentData ("Windows", "macOS", "Linux");
+// the other browsers only have the older navigator.platform ("Win32",
+// "MacIntel", "Linux x86_64"). The caller frees the returned string.
+EM_JS(char *, editor_platform_name, (), {
+    const name = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+    return stringToNewUTF8(name);
+});
+
 namespace {
 
 std::function<void(const QString &)> g_clipboardCallback;
@@ -75,17 +85,19 @@ protected:
 
 extern "C" EMSCRIPTEN_KEEPALIVE void editor_clipboard_text_ready(int byteLength)
 {
+    // The text is always taken over, so none is left behind in JavaScript.
+    QString text;
+    if (byteLength >= 0) {
+        QByteArray buffer(byteLength + 1, '\0');
+        editor_copy_clipboard_text(buffer.data(), static_cast<int>(buffer.size()));
+        text = QString::fromUtf8(buffer.constData(), byteLength);
+        if (text.isNull())
+            text = QStringLiteral(""); // an empty clipboard is not a refusal
+    }
     const auto callback = std::move(g_clipboardCallback);
     g_clipboardCallback = nullptr;
-    if (!callback)
-        return;
-    if (byteLength < 0) {
-        callback(QString());
-        return;
-    }
-    QByteArray buffer(byteLength + 1, '\0');
-    editor_copy_clipboard_text(buffer.data(), static_cast<int>(buffer.size()));
-    callback(QString::fromUtf8(buffer.constData(), byteLength));
+    if (callback)
+        callback(text);
 }
 
 namespace wasm_browser {
@@ -107,6 +119,10 @@ void keepMenuShortcutsFromBrowser(QCoreApplication *application)
 
 void readClipboardText(std::function<void(const QString &)> callback)
 {
+    // One request at a time: a second one while the browser is still
+    // answering (it may be asking for permission) is dropped.
+    if (g_clipboardCallback)
+        return;
     g_clipboardCallback = std::move(callback);
     editor_request_clipboard_text();
 }
@@ -114,6 +130,14 @@ void readClipboardText(std::function<void(const QString &)> callback)
 void setPageTitle(const QString &title)
 {
     editor_set_page_title(title.toUtf8().constData());
+}
+
+QString platformName()
+{
+    char *name = editor_platform_name();
+    const QString result = QString::fromUtf8(name);
+    std::free(name);
+    return result;
 }
 
 } // namespace wasm_browser

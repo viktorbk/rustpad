@@ -5,6 +5,8 @@
 #include <QList>
 #include <QStatusBar>
 
+#include <array>
+
 class QLabel;
 
 // Status bar laid out like Notepad++'s: document type, size, caret position
@@ -43,4 +45,8 @@ private:
     QLabel *m_encoding = nullptr;
     QLabel *m_typingMode = nullptr;
     QLabel *m_tail = nullptr;
+    // What the current panel positions were computed from.
+    bool m_laidOut = false;
+    quint32 m_laidOutWidth = 0;
+    std::array<quint32, 5> m_laidOutNeeded{};
 };

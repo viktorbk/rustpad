@@ -126,6 +126,15 @@ void Commands::setChecked(int id, bool checked)
         action->setChecked(checked);
 }
 
+bool Commands::ownsShortcut(const QKeySequence &keys) const
+{
+    for (int id : m_handled) {
+        if (m_keySequences.contains(id) && QKeySequence(m_keySequences.value(id)) == keys)
+            return true;
+    }
+    return false;
+}
+
 QAction *Commands::action(int id) const
 {
     return m_actions.value(id);

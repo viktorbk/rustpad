@@ -4,11 +4,8 @@
 
 #include <ScintillaEditBase.h>
 
-#include <QMessageBox>
-
 #include <algorithm>
 #include <functional>
-#include <memory>
 #include <vector>
 
 namespace {
@@ -28,13 +25,11 @@ DocumentManager::DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabB
     , m_configureDocument(std::move(configureDocument))
 {
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int tabIndex) { showDocument(tabIndex); });
-    connect(m_tabBar, &DocumentTabBar::closeRequested, this, [this](int tabIndex) { requestClose(tabIndex); });
-    connect(m_tabBar, &DocumentTabBar::newTabRequested, this, [this] { newDocument(); });
 
     newDocument();
 }
 
-void DocumentManager::newDocument()
+int DocumentManager::newDocument()
 {
     std::vector<quint32> usedNumbers;
     for (const Document &document : std::as_const(m_documents))
@@ -42,121 +37,101 @@ void DocumentManager::newDocument()
     const editor_core::UntitledName name =
             editor_core::untitled_name(rust::Slice<const quint32>(usedNumbers.data(), usedNumbers.size()));
 
+    const int id = createDocument(toQString(name.title), name.number);
+    emit changed();
+    return id;
+}
+
+int DocumentManager::addFileDocument(const QString &name, const QByteArray &text, editor_core::FileEncoding encoding,
+                                     std::optional<int> eolMode, int fileId)
+{
+    const int id = createDocument(name, 0);
+    Document &document = m_documents[id];
+    document.untitled = false;
+    document.fileId = fileId;
+    document.encoding = encoding;
+    loadText(text, eolMode);
+    emit changed();
+    return id;
+}
+
+void DocumentManager::reloadDocument(int id, const QByteArray &text, editor_core::FileEncoding encoding,
+                                     std::optional<int> eolMode)
+{
+    if (!contains(id))
+        return;
+    m_documents[id].encoding = encoding;
+    withDocument(id, [&] { loadText(text, eolMode); });
+    setModified(id, false);
+    emit changed();
+}
+
+// Creates an empty document, gives it a tab and shows it.
+int DocumentManager::createDocument(const QString &title, quint32 untitledNumber)
+{
     const int id = m_nextId++;
     Document document;
     // The manager holds one reference to each document; the editor adds its
     // own while it shows the document.
     document.pointer = m_editor->send(SCI_CREATEDOCUMENT);
-    document.untitledNumber = name.number;
+    document.untitledNumber = untitledNumber;
     m_documents.insert(id, document);
 
-    const int tabIndex = m_tabBar->addDocumentTab(toQString(name.title));
+    const int tabIndex = m_tabBar->addDocumentTab(title);
     m_tabBar->setTabData(tabIndex, id);
     m_tabBar->setCurrentIndex(tabIndex);
-    showDocument(tabIndex); // the first tab becomes current without a signal we can rely on
+    showDocument(tabIndex); // the first tab becomes current before it has its id
 
     m_configureDocument();
     m_editor->send(SCI_EMPTYUNDOBUFFER);
     m_editor->send(SCI_SETSAVEPOINT);
-    emit changed();
+    return id;
 }
 
-void DocumentManager::requestCloseCurrent()
+// Fills the document the editor points at. Loading is not an edit: it cannot
+// be undone and leaves the document unmodified.
+void DocumentManager::loadText(const QByteArray &text, std::optional<int> eolMode)
 {
-    requestClose(m_tabBar->currentIndex());
+    if (eolMode)
+        m_editor->send(SCI_SETEOLMODE, static_cast<uptr_t>(*eolMode));
+    m_editor->send(SCI_SETUNDOCOLLECTION, 0);
+    m_editor->send(SCI_CLEARALL);
+    // SCI_ADDTEXT takes a length, so text with NUL bytes arrives whole.
+    m_editor->send(SCI_ADDTEXT, static_cast<uptr_t>(text.size()), reinterpret_cast<sptr_t>(text.constData()));
+    m_editor->send(SCI_SETUNDOCOLLECTION, 1);
+    m_editor->send(SCI_EMPTYUNDOBUFFER);
+    m_editor->send(SCI_SETSAVEPOINT);
+    m_editor->send(SCI_GOTOPOS, 0);
 }
 
-void DocumentManager::requestClose(int tabIndex)
+void DocumentManager::close(QList<int> ids)
 {
-    if (tabIndex >= 0 && tabIndex < count())
-        requestClose(QList<int>{tabIndex});
-}
-
-void DocumentManager::requestClose(editor_core::CloseScope scope)
-{
-    refreshModifiedState();
-    std::vector<bool> modified;
-    for (int tab = 0; tab < count(); ++tab)
-        modified.push_back(isModified(tab));
-    // rust::Slice needs contiguous bools, which std::vector<bool> does not offer.
-    std::unique_ptr<bool[]> flags(new bool[modified.size()]);
-    std::copy(modified.begin(), modified.end(), flags.get());
-
-    QList<int> tabIndexes;
-    for (std::size_t tab : editor_core::tabs_to_close(scope, static_cast<std::size_t>(std::max(currentIndex(), 0)),
-                                                      rust::Slice<const bool>(flags.get(), modified.size())))
-        tabIndexes.append(static_cast<int>(tab));
-    if (!tabIndexes.isEmpty())
-        requestClose(tabIndexes);
-}
-
-// There is no saving yet, so closing a changed document can only discard it;
-// the question is asked once for all affected documents. The dialog is opened
-// without blocking: Qt for WebAssembly cannot wait inside a nested event loop.
-void DocumentManager::requestClose(QList<int> tabIndexes)
-{
-    refreshModifiedState();
-    QStringList changedTitles;
-    for (int tab : std::as_const(tabIndexes)) {
-        if (isModified(tab))
-            changedTitles.append(title(tab));
-    }
-    if (changedTitles.isEmpty()) {
-        closeNow(tabIndexes);
+    ids.removeIf([this](int id) { return !contains(id); });
+    if (ids.isEmpty())
         return;
-    }
-
-    const QString question = changedTitles.size() == 1
-            ? tr("\"%1\" has changes that are not saved.\nClose it and discard the changes?").arg(changedTitles.first())
-            : tr("%1 documents have changes that are not saved.\nClose them and discard the changes?").arg(changedTitles.size());
-    auto *box = new QMessageBox(QMessageBox::Question, tr("Close"), question,
-                                QMessageBox::Discard | QMessageBox::Cancel, m_editor->window());
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setDefaultButton(QMessageBox::Cancel);
-
-    // Tab positions can change while the question is open, so remember ids.
-    QList<int> ids;
-    for (int tab : std::as_const(tabIndexes))
-        ids.append(documentId(tab));
-    connect(box, &QMessageBox::finished, this, [this, ids](int result) {
-        if (result == QMessageBox::Discard) {
-            QList<int> stillOpen;
-            for (int tab = count() - 1; tab >= 0; --tab) {
-                if (ids.contains(documentId(tab)))
-                    stillOpen.append(tab);
-            }
-            closeNow(stillOpen);
-        }
-        m_editor->setFocus();
-    });
-    box->open();
-}
-
-void DocumentManager::closeNow(QList<int> tabIndexes)
-{
-    // Highest index first, so earlier removals do not shift later ones.
-    std::sort(tabIndexes.begin(), tabIndexes.end(), std::greater<int>());
 
     // Like Notepad++, closing the last document leaves a fresh empty one. The
     // closing documents give up their numbers first, so it is "new 1" again.
-    if (tabIndexes.size() == count()) {
+    if (ids.size() == count()) {
         for (Document &document : m_documents)
             document.untitledNumber = 0;
-        newDocument();
+        createDocument(toQString(editor_core::untitled_name(rust::Slice<const quint32>()).title), 1);
     }
 
-    for (int tab : std::as_const(tabIndexes)) {
-        const int id = documentId(tab);
-        m_tabBar->removeTab(tab); // if it was shown, another tab is shown now
-        if (const auto document = m_documents.constFind(id); document != m_documents.constEnd()) {
-            m_editor->send(SCI_RELEASEDOCUMENT, 0, document->pointer);
-            m_documents.erase(document);
-        }
+    for (int id : std::as_const(ids)) {
+        m_tabBar->removeTab(indexOf(id)); // if it was shown, another tab is shown now
+        m_editor->send(SCI_RELEASEDOCUMENT, 0, m_documents.value(id).pointer);
+        m_documents.remove(id);
     }
     emit changed();
 }
 
-void DocumentManager::activate(int tabIndex)
+void DocumentManager::activate(int id)
+{
+    activateTab(indexOf(id));
+}
+
+void DocumentManager::activateTab(int tabIndex)
 {
     if (tabIndex >= 0 && tabIndex < count())
         m_tabBar->setCurrentIndex(tabIndex);
@@ -184,56 +159,203 @@ int DocumentManager::currentIndex() const
     return m_tabBar->currentIndex();
 }
 
-QString DocumentManager::title(int tabIndex) const
+int DocumentManager::currentId() const
 {
-    return m_tabBar->tabText(tabIndex);
+    return idAt(currentIndex());
 }
 
-bool DocumentManager::isModified(int tabIndex) const
+int DocumentManager::idAt(int tabIndex) const
 {
-    return m_documents.value(documentId(tabIndex)).modified;
+    return tabIndex >= 0 && tabIndex < count() ? m_tabBar->tabData(tabIndex).toInt() : 0;
+}
+
+int DocumentManager::indexOf(int id) const
+{
+    for (int tab = 0; tab < count(); ++tab) {
+        if (idAt(tab) == id)
+            return tab;
+    }
+    return -1;
+}
+
+QList<int> DocumentManager::ids() const
+{
+    QList<int> result;
+    for (int tab = 0; tab < count(); ++tab)
+        result.append(idAt(tab));
+    return result;
+}
+
+bool DocumentManager::contains(int id) const
+{
+    return m_documents.contains(id);
+}
+
+QString DocumentManager::title(int id) const
+{
+    return m_tabBar->tabText(indexOf(id));
+}
+
+bool DocumentManager::isModified(int id) const
+{
+    return m_documents.value(id).modified;
+}
+
+bool DocumentManager::isUntitled(int id) const
+{
+    return m_documents.value(id).untitled;
+}
+
+int DocumentManager::fileId(int id) const
+{
+    return m_documents.value(id).fileId;
+}
+
+editor_core::FileEncoding DocumentManager::encoding(int id) const
+{
+    return m_documents.value(id).encoding;
+}
+
+int DocumentManager::documentForFile(int fileId) const
+{
+    if (fileId == 0)
+        return 0;
+    for (auto document = m_documents.constBegin(); document != m_documents.constEnd(); ++document) {
+        if (document->fileId == fileId)
+            return document.key();
+    }
+    return 0;
+}
+
+bool DocumentManager::isPristine(int id)
+{
+    refreshModifiedState();
+    const auto document = m_documents.constFind(id);
+    if (document == m_documents.constEnd() || !document->untitled || document->untitledNumber == 0 || document->modified)
+        return false;
+    bool empty = false;
+    withDocument(id, [&] { empty = m_editor->send(SCI_GETLENGTH) == 0; });
+    return empty;
+}
+
+bool DocumentManager::anyModified() const
+{
+    return std::any_of(m_documents.constBegin(), m_documents.constEnd(),
+                       [](const Document &document) { return document.modified; });
+}
+
+QByteArray DocumentManager::text(int id)
+{
+    QByteArray result;
+    withDocument(id, [&] {
+        const sptr_t length = m_editor->send(SCI_GETLENGTH);
+        const char *characters = reinterpret_cast<const char *>(m_editor->send(SCI_GETCHARACTERPOINTER));
+        result = QByteArray(characters, static_cast<qsizetype>(length));
+    });
+    return result;
+}
+
+void DocumentManager::setTitle(int id, const QString &title)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
+        return;
+    // A chosen name is no longer one of the numbered "new N" names.
+    document->untitledNumber = 0;
+    m_tabBar->setTabText(indexOf(id), title);
+    emit changed();
+}
+
+void DocumentManager::setFile(int id, const QString &name, int fileId)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
+        return;
+    document->untitled = false;
+    document->untitledNumber = 0;
+    document->fileId = fileId;
+    m_tabBar->setTabText(indexOf(id), name);
+    emit changed();
+}
+
+void DocumentManager::markSaved(int id)
+{
+    if (!contains(id))
+        return;
+    withDocument(id, [&] { m_editor->send(SCI_SETSAVEPOINT); });
+    setModified(id, false);
+    emit changed();
 }
 
 void DocumentManager::refreshModifiedState()
 {
-    const auto document = m_documents.find(m_shownId);
-    if (document == m_documents.end())
-        return;
-    const bool modified = m_editor->send(SCI_GETMODIFY) != 0;
-    if (modified == document->modified)
-        return;
-    document->modified = modified;
-    for (int tab = 0; tab < count(); ++tab) {
-        if (documentId(tab) == m_shownId)
-            m_tabBar->setTabModified(tab, modified);
-    }
+    // While the editor is lent to another document, its state says nothing
+    // about the shown one.
+    if (!m_editorLent && contains(m_shownId))
+        setModified(m_shownId, m_editor->send(SCI_GETMODIFY) != 0);
 }
 
-int DocumentManager::documentId(int tabIndex) const
+void DocumentManager::setModified(int id, bool modified)
 {
-    return m_tabBar->tabData(tabIndex).toInt();
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end() || document->modified == modified)
+        return;
+    document->modified = modified;
+    m_tabBar->setTabModified(indexOf(id), modified);
 }
 
 void DocumentManager::showDocument(int tabIndex)
 {
-    const int id = tabIndex >= 0 ? documentId(tabIndex) : 0;
+    const int id = idAt(tabIndex);
     const auto target = m_documents.constFind(id);
     if (id == m_shownId || target == m_documents.constEnd())
         return;
 
-    if (const auto shown = m_documents.find(m_shownId); shown != m_documents.end()) {
-        shown->anchor = m_editor->send(SCI_GETANCHOR);
-        shown->caret = m_editor->send(SCI_GETCURRENTPOS);
-        shown->firstVisibleLine = m_editor->send(SCI_GETFIRSTVISIBLELINE);
-        shown->xOffset = m_editor->send(SCI_GETXOFFSET);
-    }
+    if (const auto shown = m_documents.find(m_shownId); shown != m_documents.end())
+        rememberViewState(*shown);
 
     m_editor->send(SCI_SETDOCPOINTER, 0, target->pointer);
     m_shownId = id;
-    // The horizontal scroll range was tracked for the previous document.
-    m_editor->send(SCI_SETSCROLLWIDTH, 1);
-    m_editor->send(SCI_SETSEL, static_cast<uptr_t>(target->anchor), target->caret);
-    m_editor->send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(target->firstVisibleLine));
-    m_editor->send(SCI_SETXOFFSET, static_cast<uptr_t>(target->xOffset));
+    restoreViewState(*target);
     emit changed();
+}
+
+void DocumentManager::rememberViewState(Document &document) const
+{
+    document.anchor = m_editor->send(SCI_GETANCHOR);
+    document.caret = m_editor->send(SCI_GETCURRENTPOS);
+    document.firstVisibleLine = m_editor->send(SCI_GETFIRSTVISIBLELINE);
+    document.xOffset = m_editor->send(SCI_GETXOFFSET);
+    document.scrollWidth = m_editor->send(SCI_GETSCROLLWIDTH);
+}
+
+void DocumentManager::restoreViewState(const Document &document) const
+{
+    m_editor->send(SCI_SETSEL, static_cast<uptr_t>(document.anchor), document.caret);
+    m_editor->send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(document.firstVisibleLine));
+    // The scroll range belongs to the editor, not the document, and was
+    // measured for the previous one. It has to be this document's again before
+    // the horizontal position is set, or the scroll bar clamps that to zero.
+    m_editor->send(SCI_SETSCROLLWIDTH, static_cast<uptr_t>(document.scrollWidth));
+    m_editor->send(SCI_SETXOFFSET, static_cast<uptr_t>(document.xOffset));
+}
+
+void DocumentManager::withDocument(int id, const std::function<void()> &action)
+{
+    const auto target = m_documents.constFind(id);
+    if (target == m_documents.constEnd())
+        return;
+    if (id == m_shownId) {
+        action();
+        return;
+    }
+    // Nothing is painted between the two switches, so this is not visible.
+    const auto shown = m_documents.find(m_shownId);
+    rememberViewState(*shown);
+    m_editorLent = true;
+    m_editor->send(SCI_SETDOCPOINTER, 0, target->pointer);
+    action();
+    m_editor->send(SCI_SETDOCPOINTER, 0, shown->pointer);
+    m_editorLent = false;
+    restoreViewState(*shown);
 }

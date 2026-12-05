@@ -147,9 +147,10 @@ EMSCRIPTEN_KEEPALIVE const char *editor_test_status_bar_panels()
 EMSCRIPTEN_KEEPALIVE const char *editor_test_tabs()
 {
     QJsonArray tabs;
-    for (int tab = 0; tab < g_subjects.documents->count(); ++tab) {
-        tabs.append(QJsonObject{{QStringLiteral("title"), g_subjects.documents->title(tab)},
-                                {QStringLiteral("modified"), g_subjects.documents->isModified(tab)}});
+    for (int id : g_subjects.documents->ids()) {
+        tabs.append(QJsonObject{{QStringLiteral("title"), g_subjects.documents->title(id)},
+                                {QStringLiteral("modified"), g_subjects.documents->isModified(id)},
+                                {QStringLiteral("file"), g_subjects.documents->fileId(id) != 0}});
     }
     return reply(QJsonObject{{QStringLiteral("current"), g_subjects.documents->currentIndex()},
                              {QStringLiteral("tabs"), tabs}});

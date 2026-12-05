@@ -2,8 +2,9 @@
 // editor with real keyboard and mouse input over the DevTools Protocol.
 //
 // Needs Node 22+ (built-in WebSocket) and an installed Chrome; no npm packages.
-// The app must be built with EDITOR_TEST_HOOKS=ON (the default), which exposes
-// `editorTest.text()` and `editorTest.send()` to read the editor's state.
+// The app must be built with EDITOR_TEST_HOOKS=ON, which tools/build-wasm.ps1
+// does unless told otherwise; that exposes `editorTest` (see src/TestHooks.h)
+// for reading the app's state and finding where to click.
 //
 //   node tests/e2e/run.mjs [--build-dir build/wasm] [--chrome <path>] [--no-clipboard]
 //
@@ -110,6 +111,7 @@ class Session {
     #socket;
     #nextId = 1;
     #pending = new Map();
+    #eventWaiters = new Map();
     sessionId;
     consoleErrors = [];
     consoleWarnings = [];
@@ -130,6 +132,11 @@ class Session {
                 this.#pending.delete(message.id);
                 if (message.error) call.reject(new Error(`${call.method}: ${message.error.message}`));
                 else call.resolve(message.result);
+            } else if (this.#eventWaiters.get(message.method)?.length) {
+                this.#eventWaiters.get(message.method).shift()(message.params);
+            } else if (message.method === 'Page.javascriptDialogOpening') {
+                // The app warns before the page is left with unsaved changes; the tests leave anyway.
+                this.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
             } else if (message.method === 'Runtime.exceptionThrown') {
                 this.consoleErrors.push(message.params.exceptionDetails.exception?.description ?? 'exception');
             } else if (message.method === 'Runtime.consoleAPICalled') {
@@ -147,6 +154,14 @@ class Session {
         return new Promise((resolve, reject) => {
             this.#pending.set(id, { resolve, reject, method });
             this.#socket.send(JSON.stringify(message));
+        });
+    }
+
+    // Resolves with the parameters of the next event of this kind.
+    nextEvent(method) {
+        return new Promise((resolve) => {
+            if (!this.#eventWaiters.has(method)) this.#eventWaiters.set(method, []);
+            this.#eventWaiters.get(method).push(resolve);
         });
     }
 
@@ -241,8 +256,8 @@ function makeInput(session) {
         await sleep(50);
     }
 
-    async function wheel(x, y, deltaY) {
-        await mouse('mouseWheel', x, y, { deltaX: 0, deltaY });
+    async function wheel(x, y, deltaY, deltaX = 0) {
+        await mouse('mouseWheel', x, y, { deltaX, deltaY });
         await sleep(150);
     }
 
@@ -333,10 +348,12 @@ async function main() {
         const text = () => session.evaluate('editorTest.text()');
         const selection = async () => [await sci('SCI_GETSELECTIONSTART'), await sci('SCI_GETSELECTIONEND')];
         const caret = () => sci('SCI_GETCURRENTPOS');
-        const reset = async () => {
-            await sci('SCI_CLEARALL');
-            await sci('SCI_EMPTYUNDOBUFFER');
-        };
+        // Empties the document and makes it count as unchanged. The three steps go
+        // in one call so the app never sees a half-reset document, and the save
+        // point is set explicitly because SCI_EMPTYUNDOBUFFER moves it silently.
+        const reset = () => session.evaluate(`editorTest.send(${constant(SCI, 'SCI_CLEARALL')});
+            editorTest.send(${constant(SCI, 'SCI_SETSAVEPOINT')});
+            editorTest.send(${constant(SCI, 'SCI_EMPTYUNDOBUFFER')});`);
         // [x, y, width, height] of a part of the window in page coordinates (see TestHooks.h), or null.
         const rect = (what) => session.evaluate(`editorTest.rect(${JSON.stringify(what)})`);
         const clickOn = async (what, options) => {
@@ -387,10 +404,13 @@ async function main() {
             check(`status bar: ${name}`, same(actual, expected), JSON.stringify(actual));
         };
 
+        // Headless Chrome runs on the same system as this script.
+        const systemEolName = process.platform === 'win32' ? 'Windows (CR LF)' : 'Unix (LF)';
+        check(`a new document gets the line endings of this system, ${systemEolName}`, eolName === systemEolName, eolName);
         await checkStatusBar('empty document', 'length: 0    lines: 1', 'Ln: 1    Col: 1    Pos: 1');
         const initialTabs = await tabs();
         check('starts with one unchanged document called "new 1"',
-            initialTabs.current === 0 && same(initialTabs.tabs, [{ modified: false, title: 'new 1' }]), JSON.stringify(initialTabs));
+            initialTabs.current === 0 && same(initialTabs.tabs, [{ file: false, modified: false, title: 'new 1' }]), JSON.stringify(initialTabs));
 
         // Typing -----------------------------------------------------------------
         await input.type('abc');
@@ -408,7 +428,8 @@ async function main() {
         await checkStatusBar('after typing two lines', `length: ${typedBytes}    lines: 2`, `Ln: 2    Col: 8    Pos: ${typedBytes + 1}`);
         await input.press('a', { ctrl: true });
         // Select All leaves the caret at the start of the document, as in Notepad++.
-        await checkStatusBar('everything selected', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 1    Sel: 19 | 2');
+        // A line ending counts as one selected character per byte, so CR LF is two.
+        await checkStatusBar('everything selected', `length: ${typedBytes}    lines: 2`, `Ln: 1    Col: 1    Sel: ${18 + eol.length} | 2`);
         await input.press('Home', { ctrl: true });
         for (let step = 0; step < 5; step++) await input.press('ArrowRight', { shift: true });
         await checkStatusBar('five characters selected', `length: ${typedBytes}    lines: 2`, 'Ln: 1    Col: 6    Sel: 5 | 1');
@@ -526,8 +547,14 @@ async function main() {
             `${JSON.stringify(await text())}, default cancelled: ${duplicateCancelled}`);
         check('Ctrl+L (cut line) does not jump to the browser address bar',
             (await browserDefaultCancelled('l', { ctrl: true })) === true);
-        check('Ctrl+S, which the editor does not use yet, is left to the browser',
-            (await browserDefaultCancelled('s', { ctrl: true })) === false);
+        check('Ctrl+P, which the editor does not use yet, is left to the browser',
+            (await browserDefaultCancelled('p', { ctrl: true })) === false);
+        await reset();
+        const saveGreyedOut = await until(async () => !(await command('IDM_FILE_SAVE')).enabled);
+        const greyedSaveKeyCancelled = await browserDefaultCancelled('s', { ctrl: true });
+        check('Ctrl+S stays with the app even while there is nothing to save',
+            saveGreyedOut === true && greyedSaveKeyCancelled === true,
+            `Save greyed out: ${saveGreyedOut}, default cancelled: ${greyedSaveKeyCancelled}`);
         check('plain typing is left to the browser input handling',
             (await browserDefaultCancelled('x', {})) === false);
         check('Alt+Home (start of display line) does not send the browser to its home page',
@@ -582,8 +609,8 @@ async function main() {
         await input.type('third');
         check('typing works right after using the menu', (await text()) === 'third', JSON.stringify(await text()));
         check('commands that are not built yet are greyed out',
-            (await command('IDM_FILE_OPEN')).enabled === false && (await command('IDM_SEARCH_FIND')).enabled === false
-            && (await trigger('IDM_FILE_OPEN')) === false);
+            (await command('IDM_FILE_PRINT')).enabled === false && (await command('IDM_SEARCH_FIND')).enabled === false
+            && (await trigger('IDM_FILE_PRINT')) === false);
 
         const newKeyCancelled = await browserDefaultCancelled('n', { ctrl: true, alt: true });
         check('Ctrl+Alt+N opens a new document and is kept from the browser',
@@ -620,22 +647,22 @@ async function main() {
         // Closing --------------------------------------------------------------------
         await clickOn('tab:1'); // "new 3", which has text
         await clickOn('tabclose:1');
-        check('closing a changed document asks first',
-            (await until(async () => (await rect('dialogbutton:Discard')) !== null)) === true && (await titles()).length === 4);
+        check('closing a changed document asks whether to save it',
+            (await until(async () => (await rect('dialogbutton:No')) !== null)) === true && (await titles()).length === 4);
         await screenshot('09-close-question');
         await clickOn('dialogbutton:Cancel');
         check('Cancel keeps the document', (await titles()).length === 4 && (await text()) === 'third', String(await titles()));
         await clickOn('tabclose:1');
-        await until(async () => (await rect('dialogbutton:Discard')) !== null);
-        await clickOn('dialogbutton:Discard');
-        check('Discard closes it', (await until(async () => (await titles()).length === 3)) === true
+        await until(async () => (await rect('dialogbutton:No')) !== null);
+        await clickOn('dialogbutton:No');
+        check('No closes it without saving', (await until(async () => (await titles()).length === 3)) === true
             && same(await titles(), ['new 1', 'new 4', 'new 5']), String(await titles()));
         await input.type('after dialog');
         check('typing works right after the question', (await text()) === 'after dialog', JSON.stringify(await text()));
         await undoAll();
         await clickOn(`tabclose:${(await tabs()).current}`);
         check('an unchanged document closes without a question',
-            same(await titles(), ['new 1', 'new 5']) && (await rect('dialogbutton:Discard')) === null, String(await titles()));
+            same(await titles(), ['new 1', 'new 5']) && (await rect('dialogbutton:No')) === null, String(await titles()));
         await trigger('IDM_FILE_NEW');
         check('a new document takes the lowest free number', same(await titles(), ['new 1', 'new 5', 'new 2']), String(await titles()));
 
@@ -644,14 +671,14 @@ async function main() {
         check('Close All to the Right closes the tabs after the current one',
             (await trigger('IDM_FILE_CLOSEALL_TORIGHT')) === true && same(await titles(), ['new 1', 'new 5']), String(await titles()));
         await trigger('IDM_FILE_CLOSEALL_TOLEFT');
-        await until(async () => (await rect('dialogbutton:Discard')) !== null);
-        await clickOn('dialogbutton:Discard');
+        await until(async () => (await rect('dialogbutton:No')) !== null);
+        await clickOn('dialogbutton:No');
         check('Close All to the Left closes the tabs before it, asking about the changed one',
             (await until(async () => (await titles()).length === 1)) === true && same(await titles(), ['new 5']), String(await titles()));
         await trigger('IDM_FILE_CLOSE');
         const afterLastClose = await tabs();
         check('closing the last document leaves a fresh "new 1"',
-            same(afterLastClose.tabs, [{ modified: false, title: 'new 1' }]) && (await text()) === '', JSON.stringify(afterLastClose));
+            same(afterLastClose.tabs, [{ file: false, modified: false, title: 'new 1' }]) && (await text()) === '', JSON.stringify(afterLastClose));
 
         // Edit and View commands through the toolbar and menus -------------------------
         const enabled = async (...names) => Promise.all(names.map(async (name) => (await command(name)).enabled));
@@ -722,10 +749,419 @@ async function main() {
             `${manyTabs.tabs.length} tabs, current ${manyTabs.current}, at ${currentTabArea}`);
         await screenshot('11-many-tabs');
         await trigger('IDM_FILE_CLOSEALL');
-        if (await until(async () => (await rect('dialogbutton:Discard')) !== null)) await clickOn('dialogbutton:Discard');
+        if (await until(async () => (await rect('dialogbutton:No')) !== null)) await clickOn('dialogbutton:No');
         check('Close All leaves one fresh document',
-            (await until(async () => (await titles()).length === 1)) === true && same((await tabs()).tabs, [{ modified: false, title: 'new 1' }]),
+            (await until(async () => (await titles()).length === 1)) === true && same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]),
             JSON.stringify(await tabs()));
+
+        // Per-document view, AltGr, Escape, Paste from the toolbar ------------------------
+        // A line wider than the window scrolls the view sideways; each document
+        // keeps its own horizontal position.
+        await input.type('wide '.repeat(70));
+        const scrolledRight = await until(() => sci('SCI_GETXOFFSET'));
+        await trigger('IDM_FILE_NEW');
+        const offsetInNewDocument = await sci('SCI_GETXOFFSET');
+        await clickOn('tab:0');
+        await sleep(300);
+        check('switching tabs keeps each document\'s horizontal scroll position',
+            scrolledRight > 0 && offsetInNewDocument === 0 && (await sci('SCI_GETXOFFSET')) === scrolledRight,
+            `${scrolledRight} -> ${offsetInNewDocument} -> ${await sci('SCI_GETXOFFSET')}`);
+        // The scroll bar has to be at that position too: scrolling a little to the
+        // left moves a little, where a scroll bar left behind at zero would not move.
+        await input.wheel(400, 300, 0, -120);
+        const afterWheelLeft = await sci('SCI_GETXOFFSET');
+        check('and the horizontal scroll bar carries on from that position',
+            afterWheelLeft > 0 && afterWheelLeft < scrolledRight, `${scrolledRight} -> ${afterWheelLeft}`);
+        await clickOn('tab:1');
+        check('and the other document is back at its left edge', (await sci('SCI_GETXOFFSET')) === 0, String(await sci('SCI_GETXOFFSET')));
+
+        // The close button lines up with the title: centred in the part of the tab
+        // below its top edge and orange bar (6 pixels), on whichever tab is current.
+        const closeButtonCentred = async () => {
+            const current = (await tabs()).current;
+            const [, tabTop, , tabHeight] = await rect(`tab:${current}`);
+            const [, buttonTop, , buttonHeight] = await rect(`tabclose:${current}`);
+            const above = buttonTop - (tabTop + 6);
+            const below = tabTop + tabHeight - (buttonTop + buttonHeight);
+            return above >= 0 && Math.abs(above - below) <= 1 ? true : `${above} above, ${below} below`;
+        };
+        const centredOnSecond = await closeButtonCentred();
+        await clickOn('tab:0');
+        const centredOnFirst = await closeButtonCentred();
+        await clickOn('tab:1');
+        check('the tab close button is level with the tab title, also after switching tabs',
+            centredOnSecond === true && centredOnFirst === true, `${centredOnSecond} / ${centredOnFirst}`);
+
+        // The list of open documents hangs under its button without leaving the window.
+        await clickOn('button:list');
+        const listPopup = await rect('popup');
+        const listButton = await rect('button:list');
+        check('the document list opens inside the window, its right edge under the button',
+            Boolean(listPopup) && listPopup[0] >= 0 && listPopup[0] + listPopup[2] === listButton[0] + listButton[2],
+            `${listPopup} / ${listButton}`);
+        await input.press('Escape');
+        await until(async () => (await rect('popup')) === null);
+
+        // On Windows AltGr arrives as Ctrl+Alt. Characters typed with it have to be
+        // typed, and must not run the Ctrl+Alt shortcuts (New, Close).
+        const altGr = async (key, code, keyCode) => {
+            const base = {
+                key, code, modifiers: MODIFIER.ctrl | MODIFIER.alt, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+            };
+            await session.send('Input.dispatchKeyEvent', { ...base, type: 'keyDown', text: key, unmodifiedText: key });
+            await session.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
+            await sleep(100);
+        };
+        await altGr('|', 'KeyW', 87);   // Czech and Hungarian layouts
+        await altGr('}', 'KeyN', 78);   // Czech
+        await altGr('ń', 'KeyN', 78);   // Polish
+        check('characters typed with AltGr are typed and run no Ctrl+Alt shortcut',
+            (await text()) === '|}ń' && same(await titles(), ['new 1', 'new 2']), `${JSON.stringify(await text())} ${await titles()}`);
+
+        // Escape answers the save question with Cancel.
+        await trigger('IDM_FILE_CLOSE');
+        await until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        await sleep(200);
+        await input.press('Escape');
+        check('Escape in the save question keeps the document open and unsaved',
+            (await until(async () => (await rect('dialogbutton:Cancel')) === null)) === true
+            && same(await titles(), ['new 1', 'new 2']) && (await text()) === '|}ń' && (await tabs()).tabs[1].modified,
+            `${JSON.stringify(await tabs())} ${JSON.stringify(await text())}`);
+
+        if (clipboardTests) {
+            // Paste from the toolbar asks the browser for the clipboard text, and the
+            // answer can be a refusal, come late, or be asked for twice. The browser's
+            // answer is held back here so each case can be played through.
+            await session.evaluate(`globalThis.clipboardRequests = [];
+                navigator.clipboard.readText = () => new Promise((resolve, reject) => clipboardRequests.push({ resolve, reject }));`);
+            const pendingRequests = () => session.evaluate('clipboardRequests.length');
+            const answerClipboard = (how) => session.evaluate(`clipboardRequests.shift().${how}`);
+
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            await until(pendingRequests);
+            await answerClipboard("reject(new DOMException('not allowed', 'NotAllowedError'))");
+            check('when the browser refuses the clipboard, Paste says so and pastes nothing',
+                (await until(async () => (await rect('dialogbutton:OK')) !== null)) === true && (await text()) === '|}ń',
+                JSON.stringify(await text()));
+            await screenshot('14-paste-refused');
+            await input.press('Enter');
+            await until(async () => (await rect('dialogbutton:OK')) === null);
+            await input.type('!');
+            check('typing works right after that message', (await text()) === '|}ń!', JSON.stringify(await text()));
+
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            const requestsForTwoClicks = await pendingRequests();
+            await answerClipboard("resolve(' once')");
+            await until(async () => (await text()) === '|}ń! once');
+            await sleep(300);
+            check('clicking Paste twice while the browser is still answering pastes once',
+                requestsForTwoClicks === 1 && (await text()) === '|}ń! once', `${requestsForTwoClicks} requests, ${JSON.stringify(await text())}`);
+
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            await until(pendingRequests);
+            await clickOn('tab:0');
+            const wideText = await text();
+            await answerClipboard("resolve('stray')");
+            await sleep(300);
+            const firstAfterLateAnswer = await text();
+            await clickOn('tab:1');
+            check('a clipboard answer that arrives after switching tabs is pasted nowhere',
+                firstAfterLateAnswer === wideText && (await text()) === '|}ń! once',
+                `${firstAfterLateAnswer.length} characters / ${JSON.stringify(await text())}`);
+            await clickOn(`tool:${CMD.IDM_EDIT_PASTE}`);
+            await until(pendingRequests);
+            await answerClipboard("resolve(' more')");
+            check('and the next Paste works as usual',
+                (await until(async () => (await text()) === '|}ń! once more')) === true, JSON.stringify(await text()));
+            await session.evaluate('delete navigator.clipboard.readText; delete globalThis.clipboardRequests;');
+        }
+
+        await trigger('IDM_FILE_CLOSEALL');
+        for (let question = 0; question < 2; question++) {
+            if (await until(async () => (await rect('dialogbutton:No')) !== null)) await clickOn('dialogbutton:No');
+        }
+        check('closing both leaves one fresh document again',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true,
+            JSON.stringify(await tabs()));
+
+        // Files ----------------------------------------------------------------------
+        // The browser's own file pickers cannot be operated from a test, so they are
+        // replaced by stand-ins that hand out real file handles from the page's
+        // private file system. Reading, writing and "is this the same file" then work
+        // exactly as they do with files on disk.
+        await session.evaluate(`(async () => {
+            const root = await navigator.storage.getDirectory();
+            for await (const name of root.keys()) await root.removeEntry(name);
+            globalThis.testFiles = {
+                picked: [],        // file names the next open picker returns
+                saveName: null,    // file name the next save picker returns; default: the suggested name
+                suggested: null,   // name the last save picker was asked to suggest
+                cancelSave: false, // the next save picker is closed without a choice
+                async write(name, bytes) {
+                    const writable = await (await root.getFileHandle(name, { create: true })).createWritable();
+                    await writable.write(new Uint8Array(bytes));
+                    await writable.close();
+                },
+                async read(name) {
+                    const file = await (await root.getFileHandle(name)).getFile();
+                    return Array.from(new Uint8Array(await file.arrayBuffer()));
+                },
+            };
+            window.showOpenFilePicker = async () => Promise.all(testFiles.picked.map((name) => root.getFileHandle(name)));
+            window.showSaveFilePicker = async (options) => {
+                testFiles.suggested = options.suggestedName;
+                if (testFiles.cancelSave) {
+                    testFiles.cancelSave = false;
+                    throw new DOMException('closed without a choice', 'AbortError');
+                }
+                const name = testFiles.saveName ?? options.suggestedName;
+                testFiles.saveName = null;
+                return root.getFileHandle(name, { create: true });
+            };
+        })()`);
+        const utf8 = (content) => Array.from(Buffer.from(content, 'utf8'));
+        const putFile = (name, bytes) => session.evaluate(`testFiles.write(${JSON.stringify(name)}, ${JSON.stringify(bytes)})`);
+        const fileBytes = (name) => session.evaluate(`testFiles.read(${JSON.stringify(name)})`).catch(() => null);
+        const fileHolds = (name, bytes) => until(async () => same(await fileBytes(name), bytes));
+        const openFiles = async (...names) => {
+            await session.evaluate(`testFiles.picked = ${JSON.stringify(names)}`);
+            await trigger('IDM_FILE_OPEN');
+        };
+        const tabNamed = async (title) => (await tabs()).tabs.find((tab) => tab.title === title);
+        const showTab = async (title) => clickOn(`tab:${(await titles()).indexOf(title)}`);
+        const answer = async (button) => {
+            await until(async () => (await rect(`dialogbutton:${button}`)) !== null);
+            await clickOn(`dialogbutton:${button}`);
+        };
+        const unsavedWarning = () => session.evaluate('window.onbeforeunload !== null');
+
+        await putFile('notes.txt', utf8('første linje\r\nandre linje\r\n'));
+        await openFiles('notes.txt');
+        await until(async () => (await titles())[0] === 'notes.txt');
+        check('File > Open shows the file in place of the untouched "new 1"',
+            same((await tabs()).tabs, [{ file: true, modified: false, title: 'notes.txt' }])
+            && (await text()) === 'første linje\r\nandre linje\r\n', `${JSON.stringify(await tabs())} ${JSON.stringify(await text())}`);
+        const openedStatus = await until(async () => {
+            const panels = await statusBar();
+            return panels[3] === 'Windows (CR LF)' ? panels : null;
+        });
+        check('the status bar shows the file\'s line endings and encoding',
+            Boolean(openedStatus) && openedStatus[4] === 'UTF-8', JSON.stringify(await statusBar()));
+        check('the browser tab title shows the file name',
+            (await until(async () => (await pageTitle()) === 'notes.txt - Editor')) === true, await pageTitle());
+        check('with an unchanged file, Save and Rename are greyed out and Reload is available',
+            same(await enabled('IDM_FILE_SAVE', 'IDM_FILE_RENAME', 'IDM_FILE_RELOAD'), [false, false, true]));
+
+        await input.press('End', { ctrl: true });
+        await input.type('tredje');
+        await input.press('Enter');
+        check('a change marks the file as changed, enables Save and makes the page warn before it is left',
+            (await until(async () => (await tabNamed('notes.txt')).modified)) === true
+            && (await until(async () => (await command('IDM_FILE_SAVE')).enabled)) === true
+            && (await until(unsavedWarning)) === true);
+        await clickOn(`tool:${CMD.IDM_FILE_SAVE}`);
+        check('the Save toolbar button writes the text back to the file, keeping its line endings',
+            (await fileHolds('notes.txt', utf8('første linje\r\nandre linje\r\ntredje\r\n'))) === true, JSON.stringify(await fileBytes('notes.txt')));
+        check('after saving, the tab is unchanged again and the page no longer warns',
+            (await until(async () => !(await tabNamed('notes.txt')).modified)) === true
+            && (await until(async () => !(await unsavedWarning()))) === true);
+        await input.type('fjerde');
+        const saveKeyCancelled = await browserDefaultCancelled('s', { ctrl: true });
+        check('Ctrl+S saves',
+            (await fileHolds('notes.txt', utf8('første linje\r\nandre linje\r\ntredje\r\nfjerde'))) === true && saveKeyCancelled === true,
+            `${JSON.stringify(await fileBytes('notes.txt'))} cancelled ${saveKeyCancelled}`);
+
+        // Other encodings are converted when opened and written back as they were.
+        await putFile('ansi.txt', [0x62, 0x6C, 0xE5, 0x0A]); // "blå" and a line feed in Windows-1252
+        await openFiles('ansi.txt');
+        await until(async () => (await titles()).length === 2);
+        check('a file that is not UTF-8 opens as ANSI with its characters intact',
+            (await text()) === 'blå\n' && (await until(async () => same((await statusBar()).slice(3, 5), ['Unix (LF)', 'ANSI']))) === true,
+            `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await input.press('End', { ctrl: true });
+        await input.type('ø');
+        await trigger('IDM_FILE_SAVE');
+        check('an ANSI file is saved as ANSI', (await fileHolds('ansi.txt', [0x62, 0x6C, 0xE5, 0x0A, 0xF8])) === true, JSON.stringify(await fileBytes('ansi.txt')));
+
+        await putFile('utf16.txt', [0xFF, 0xFE, 0x68, 0x00, 0xE5, 0x00, 0x0D, 0x00, 0x0A, 0x00]); // "hå" and CR LF
+        await putFile('bom.txt', [0xEF, 0xBB, 0xBF, 0x68, 0x69]); // "hi" after a UTF-8 byte order mark
+        await openFiles('utf16.txt', 'bom.txt');
+        await until(async () => (await titles()).length === 4);
+        check('several files chosen at once open in one go', same(await titles(), ['notes.txt', 'ansi.txt', 'utf16.txt', 'bom.txt']), String(await titles()));
+        check('a UTF-8 file with a byte order mark is recognised, and the Encoding menu marks it',
+            (await text()) === 'hi' && (await until(async () => (await statusBar())[4] === 'UTF-8-BOM')) === true
+            && (await command('IDM_FORMAT_UTF_8')).checked && !(await command('IDM_FORMAT_AS_UTF_8')).checked,
+            `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await showTab('utf16.txt');
+        check('a UTF-16 file opens as text',
+            (await text()) === 'hå\r\n' && (await until(async () => same((await statusBar()).slice(3, 5), ['Windows (CR LF)', 'UTF-16 LE BOM']))) === true,
+            `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await input.press('End', { ctrl: true });
+        await input.type('!');
+        await trigger('IDM_FILE_SAVE');
+        check('a UTF-16 file is saved as UTF-16',
+            (await fileHolds('utf16.txt', [0xFF, 0xFE, 0x68, 0x00, 0xE5, 0x00, 0x0D, 0x00, 0x0A, 0x00, 0x21, 0x00])) === true,
+            JSON.stringify(await fileBytes('utf16.txt')));
+
+        await openFiles('notes.txt');
+        await sleep(400);
+        check('opening a file that is already open shows its tab instead of a second copy',
+            (await titles()).length === 4 && (await tabs()).current === 0, JSON.stringify(await tabs()));
+
+        // Save As, Save a Copy As, Save All
+        await trigger('IDM_FILE_NEW');
+        await input.type('draft');
+        await trigger('IDM_FILE_SAVEAS');
+        check('Save As suggests a .txt name for a new document and writes the file',
+            (await fileHolds('new 1.txt', utf8('draft'))) === true && (await session.evaluate('testFiles.suggested')) === 'new 1.txt',
+            `${JSON.stringify(await fileBytes('new 1.txt'))} suggested ${await session.evaluate('testFiles.suggested')}`);
+        check('after Save As the tab carries the file name and is unchanged',
+            (await until(async () => same(await tabNamed('new 1.txt'), { file: true, modified: false, title: 'new 1.txt' }))) === true,
+            JSON.stringify(await tabs()));
+        await input.type(' v2');
+        await trigger('IDM_FILE_SAVE');
+        check('Save then goes to the file chosen in Save As', (await fileHolds('new 1.txt', utf8('draft v2'))) === true);
+        await input.type(' v3');
+        await session.evaluate("testFiles.saveName = 'copy.txt'");
+        await trigger('IDM_FILE_SAVECOPYAS');
+        check('Save a Copy As writes another file and leaves the document as it was',
+            (await fileHolds('copy.txt', utf8('draft v2 v3'))) === true
+            && same(await tabNamed('new 1.txt'), { file: true, modified: true, title: 'new 1.txt' })
+            && same(await fileBytes('new 1.txt'), utf8('draft v2')), JSON.stringify(await tabs()));
+
+        await showTab('bom.txt');
+        await input.type('>');
+        await trigger('IDM_FILE_NEW');
+        await input.type('never saved');
+        check('Save All is available while any document has changes', (await until(async () => (await command('IDM_FILE_SAVEALL')).enabled)) === true);
+        await trigger('IDM_FILE_SAVEALL');
+        check('Save All saves every changed document that has a file',
+            (await fileHolds('new 1.txt', utf8('draft v2 v3'))) === true && (await fileHolds('bom.txt', [0xEF, 0xBB, 0xBF, 0x3E, 0x68, 0x69])) === true,
+            `${JSON.stringify(await fileBytes('new 1.txt'))} ${JSON.stringify(await fileBytes('bom.txt'))}`);
+        check('Save All leaves a document without a file marked as changed',
+            (await until(async () => same((await tabs()).tabs.filter((tab) => tab.modified).map((tab) => tab.title), ['new 1']))) === true,
+            JSON.stringify(await tabs()));
+
+        // Reload and Rename
+        await putFile('ansi.txt', utf8('now utf-8: æ'));
+        await showTab('ansi.txt');
+        await trigger('IDM_FILE_RELOAD');
+        check('Reload from Disk reads the file again, encoding included',
+            (await until(async () => (await text()) === 'now utf-8: æ')) === true && (await until(async () => (await statusBar())[4] === 'UTF-8')) === true,
+            `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await input.type('unsaved ');
+        await trigger('IDM_FILE_RELOAD');
+        await until(async () => (await rect('dialogbutton:No')) !== null);
+        await sleep(200);
+        await input.press('Escape');
+        check('Escape in the reload question, which has no Cancel, answers No',
+            (await until(async () => (await rect('dialogbutton:No')) === null)) === true && (await text()) === 'unsaved now utf-8: æ',
+            JSON.stringify(await text()));
+        await trigger('IDM_FILE_RELOAD');
+        await answer('No');
+        const keptAfterNo = await text();
+        await trigger('IDM_FILE_RELOAD');
+        await answer('Yes');
+        check('Reload asks before dropping unsaved changes',
+            keptAfterNo === 'unsaved now utf-8: æ' && (await until(async () => (await text()) === 'now utf-8: æ')) === true
+            && !(await tabNamed('ansi.txt')).modified, `${JSON.stringify(keptAfterNo)} then ${JSON.stringify(await text())}`);
+
+        await showTab('new 1');
+        check('Rename is offered for a document without a file', (await until(async () => (await command('IDM_FILE_RENAME')).enabled)) === true);
+        await trigger('IDM_FILE_RENAME');
+        await until(async () => (await rect('dialogbutton:OK')) !== null);
+        await screenshot('12-rename');
+        await sleep(300);
+        // No click into the field: typing has to land there by itself.
+        await input.type('todo');
+        await input.press('Enter');
+        check('Rename gives the tab another name',
+            (await until(async () => (await titles()).includes('todo'))) === true && !(await titles()).includes('new 1'), String(await titles()));
+        await input.type('!');
+        check('typing works right after renaming', (await text()) === 'never saved!', JSON.stringify(await text()));
+
+        // Closing documents with changes
+        await showTab('notes.txt');
+        await input.press('End', { ctrl: true });
+        await input.type(' femte');
+        await clickOn(`tabclose:${(await tabs()).current}`);
+        await until(async () => (await rect('dialogbutton:Yes')) !== null);
+        await screenshot('13-save-question');
+        await answer('Yes');
+        check('closing a changed file and answering Yes saves it first',
+            (await fileHolds('notes.txt', utf8('første linje\r\nandre linje\r\ntredje\r\nfjerde femte'))) === true
+            && (await until(async () => !(await titles()).includes('notes.txt'))) === true, String(await titles()));
+
+        await showTab('todo');
+        await session.evaluate('testFiles.cancelSave = true');
+        await trigger('IDM_FILE_CLOSE');
+        await answer('Yes');
+        await sleep(400);
+        check('closing the save picker without choosing a file keeps the document open',
+            (await titles()).includes('todo') && (await tabNamed('todo')).modified, JSON.stringify(await tabs()));
+        await trigger('IDM_FILE_CLOSE');
+        await answer('Yes');
+        check('answering Yes for a document without a file asks where to save, then closes it',
+            (await fileHolds('todo.txt', utf8('never saved!'))) === true && (await until(async () => !(await titles()).includes('todo'))) === true,
+            `${JSON.stringify(await fileBytes('todo.txt'))} ${await titles()}`);
+
+        // Enter answers the question with its default, which is Yes as in Notepad++.
+        await putFile('enter.txt', utf8('body'));
+        await openFiles('enter.txt');
+        await until(async () => (await titles()).includes('enter.txt'));
+        await input.type('new ');
+        await trigger('IDM_FILE_CLOSE');
+        await until(async () => (await rect('dialogbutton:Yes')) !== null);
+        await sleep(200);
+        await input.press('Enter');
+        check('pressing Enter in the save question saves and closes',
+            (await fileHolds('enter.txt', utf8('new body'))) === true && (await until(async () => !(await titles()).includes('enter.txt'))) === true,
+            `${JSON.stringify(await fileBytes('enter.txt'))} ${await titles()}`);
+
+        // Two changed documents among the open ones: each is asked about in turn.
+        await showTab('ansi.txt');
+        await input.type('a');
+        await showTab('bom.txt');
+        await input.type('b');
+        await trigger('IDM_FILE_CLOSEALL');
+        await answer('No');
+        await until(async () => (await tabs()).tabs.filter((tab) => tab.modified).length === 1);
+        const shownForSecondQuestion = (await tabs()).tabs[(await tabs()).current].title;
+        await answer('Cancel');
+        await sleep(300);
+        check('Close All asks about each changed document in turn, showing it, and Cancel stops there',
+            shownForSecondQuestion === 'bom.txt' && same(await titles(), ['bom.txt', 'new 1.txt'])
+            && same(await fileBytes('ansi.txt'), utf8('now utf-8: æ')), `${shownForSecondQuestion}: ${await titles()}`);
+        await trigger('IDM_FILE_CLOSEALL');
+        await answer('No');
+        check('after closing everything a fresh "new 1" remains and the page no longer warns',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true
+            && (await until(async () => !(await unsavedWarning()))) === true, JSON.stringify(await tabs()));
+
+        // Browsers without file handles: files come in through an upload field and go out as downloads.
+        await session.evaluate(`window.showOpenFilePicker = undefined; window.showSaveFilePicker = undefined;
+            globalThis.downloads = [];
+            HTMLAnchorElement.prototype.click = function () { downloads.push({ name: this.download, url: this.href }); };`);
+        const uploadPath = path.join(outDir, 'upload.txt');
+        await writeFile(uploadPath, 'from an upload\n');
+        await session.send('Page.setInterceptFileChooserDialog', { enabled: true });
+        const chooserOpened = session.nextEvent('Page.fileChooserOpened');
+        await trigger('IDM_FILE_OPEN');
+        await session.send('DOM.setFileInputFiles', { files: [uploadPath], backendNodeId: (await chooserOpened).backendNodeId });
+        check('without file handles, Open reads a file through an upload field',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'upload.txt' }]))) === true
+            && (await text()) === 'from an upload\n', `${JSON.stringify(await tabs())} ${JSON.stringify(await text())}`);
+        await input.type('edited ');
+        await trigger('IDM_FILE_SAVE');
+        const download = await until(() => session.evaluate('downloads[0]'));
+        const downloaded = download ? await session.evaluate(`fetch(${JSON.stringify(download.url)}).then((response) => response.text())`) : null;
+        check('without file handles, Save hands the file over as a download',
+            Boolean(download) && download.name === 'upload.txt' && downloaded === 'edited from an upload\n', `${JSON.stringify(download)} ${JSON.stringify(downloaded)}`);
+        await session.send('Page.setInterceptFileChooserDialog', { enabled: false });
+        await trigger('IDM_FILE_CLOSE');
+        check('the test leaves one fresh document behind',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true, JSON.stringify(await tabs()));
 
         // Clipboard (headless Chrome has its own clipboard, separate from the system's)
         if (clipboardTests) {
@@ -855,6 +1291,36 @@ async function main() {
             await screenshot(`07-display-scale-${scale}x-from-start`);
         }
         await setViewport(1000, 700);
+
+        // New documents get the line endings of the system the browser runs on.
+        // Chromium names the system in navigator.userAgentData; other browsers
+        // only have navigator.platform, so that case hides the newer name.
+        const userAgent = await session.evaluate('navigator.userAgent');
+        const lineEndingsIn = async (legacyPlatform, platform) => {
+            const hidden = platform ? null : await session.send('Page.addScriptToEvaluateOnNewDocument', {
+                source: "Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined });",
+            });
+            await session.send('Emulation.setUserAgentOverride', {
+                userAgent, platform: legacyPlatform,
+                ...(platform ? { userAgentMetadata: { platform, platformVersion: '', architecture: '', model: '', mobile: false } } : {}),
+            });
+            await loadApp();
+            if (hidden) await session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hidden.identifier });
+            await input.type('a\nb');
+            return text();
+        };
+        for (const [browserName, legacyPlatform, platform, expectedText, expectedName] of [
+            ['Chrome on Windows', 'Win32', 'Windows', 'a\r\nb', 'Windows (CR LF)'],
+            ['Chrome on Linux', 'Linux x86_64', 'Linux', 'a\nb', 'Unix (LF)'],
+            ['Firefox on Windows', 'Win32', null, 'a\r\nb', 'Windows (CR LF)'],
+            ['Safari on a Mac', 'MacIntel', null, 'a\nb', 'Unix (LF)'],
+        ]) {
+            const typedText = await lineEndingsIn(legacyPlatform, platform);
+            check(`a new document in ${browserName} gets ${expectedName} line endings`,
+                typedText === expectedText && (await until(async () => (await statusBar())[3] === expectedName)) === true,
+                `${JSON.stringify(typedText)} ${JSON.stringify(await statusBar())}`);
+        }
+        await session.send('Emulation.setUserAgentOverride', { userAgent: '' });
 
         check('no errors in the browser console', session.consoleErrors.length === 0, session.consoleErrors.slice(0, 3).join(' | '));
         for (const warning of [...new Set(session.consoleWarnings)].slice(0, 10)) note(`console warning: ${warning}`);

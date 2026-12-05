@@ -49,7 +49,9 @@ protected:
     void paintEvent(QPaintEvent *event) override
     {
         QLabel::paintEvent(event);
-        if (!m_separator)
+        // No line where the panel starts at the window edge, which happens
+        // when the panels before it have shrunk away.
+        if (!m_separator || x() == 0)
             return;
         QPainter painter(this);
         painter.setPen(kLine);
@@ -166,8 +168,17 @@ void EditorStatusBar::layoutPanels()
     for (std::size_t index = 0; index < sized.size(); ++index)
         needed[index] = static_cast<quint32>(neededWidth(sized[index]));
 
+    // This runs on every caret move; mostly nothing that decides the widths
+    // has changed, and the panels can stay where they are.
+    const quint32 available = static_cast<quint32>(qMax(m_row->width(), 0));
+    if (m_laidOut && available == m_laidOutWidth && needed == m_laidOutNeeded)
+        return;
+    m_laidOut = true;
+    m_laidOutWidth = available;
+    m_laidOutNeeded = needed;
+
     const rust::Vec<quint32> widths = editor_core::status_bar_panel_widths(
-            static_cast<quint32>(qMax(m_row->width(), 0)),
+            available,
             rust::Slice<const quint32>(kPreferredWidths.data(), kPreferredWidths.size()),
             rust::Slice<const quint32>(needed.data(), needed.size()), kTailWidth);
 

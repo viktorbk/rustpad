@@ -5,5 +5,6 @@
 class ScintillaEditBase;
 
 // Reads the document, caret and selection state from the editor and has the
-// Rust core turn it into the status bar texts.
-editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor);
+// Rust core turn it into the status bar texts. The encoding is that of the
+// document's file; the editor itself always holds UTF-8.
+editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor, editor_core::FileEncoding encoding);

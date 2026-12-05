@@ -7,6 +7,7 @@ class DocumentManager;
 class DocumentTabBar;
 class EditorStatusBar;
 class EditorWidget;
+class FileController;
 class QMenu;
 class QToolBar;
 class QToolButton;
@@ -17,6 +18,9 @@ class MainWindow : public QMainWindow
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void buildMenuBarButtons();
@@ -35,6 +39,7 @@ private:
     void fillDocumentList(QMenu *menu, bool numbered);
     void paste();
     void showAbout();
+    void showNotice(const QString &title, const QString &text);
 
     EditorWidget *m_editor = nullptr;
     EditorStatusBar *m_statusBar = nullptr;
@@ -42,8 +47,10 @@ private:
     QToolBar *m_toolBar = nullptr;
     DocumentTabBar *m_tabBar = nullptr;
     DocumentManager *m_documents = nullptr;
+    FileController *m_files = nullptr;
     QToolButton *m_newButton = nullptr;
     QToolButton *m_listButton = nullptr;
     QToolButton *m_closeButton = nullptr;
     int m_lineNumberDigits = 0;
+    bool m_unsavedWarning = false;
 };

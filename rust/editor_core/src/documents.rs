@@ -1,6 +1,18 @@
 //! Rules for the set of open documents (tabs).
 
-use crate::ffi::{CloseScope, UntitledName};
+use crate::ffi::{CloseScope, EolMode, UntitledName};
+
+/// Line endings for a new document: those of the system the app runs on,
+/// CR LF on Windows and LF everywhere else. `platform` is the system's name as
+/// the browser reports it ("Windows", "Win32", "macOS", "Linux x86_64", ...).
+pub fn default_eol_mode(platform: &str) -> EolMode {
+    let is_windows = platform.get(..3).is_some_and(|start| start.eq_ignore_ascii_case("win"));
+    if is_windows {
+        EolMode::Windows
+    } else {
+        EolMode::Unix
+    }
+}
 
 /// Name for a new, never saved document: "new N" with the smallest N that no
 /// open untitled document uses, as Notepad++ does.
@@ -27,6 +39,17 @@ pub fn tabs_to_close(scope: CloseScope, active: usize, modified: &[bool]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_documents_get_the_line_endings_of_the_system() {
+        for windows in ["Windows", "Win32", "Win64", "windows", "winnt"] {
+            assert_eq!(default_eol_mode(windows), EolMode::Windows, "{windows}");
+        }
+        // "darwin" holds "win" without being Windows.
+        for other in ["macOS", "MacIntel", "Linux", "Linux x86_64", "Android", "Chrome OS", "iPhone", "darwin", "", "wi", "æøå"] {
+            assert_eq!(default_eol_mode(other), EolMode::Unix, "{other}");
+        }
+    }
 
     #[test]
     fn first_untitled_document_is_new_1() {

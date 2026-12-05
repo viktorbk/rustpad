@@ -1,16 +1,24 @@
 //! Status bar texts, following Notepad++'s wording and counting rules.
 
 use crate::ffi::{EditorStatus, EolMode, SelectionRange, StatusBarTexts};
+use crate::files::encoding_name;
 
 /// With more selections than this, the selected-line count is not computed
 /// and "..." is shown instead (Notepad++ uses the same limit).
 const MAX_SELECTIONS_FOR_LINE_COUNT: usize = 99;
 
+/// Whether `status_bar_texts` looks at the line fields of the selection
+/// ranges. It does not for a column selection, nor for more selections than it
+/// counts lines for, and the caller can then skip working them out.
+pub fn selection_lines_matter(selection_count: usize, rectangular_selection: bool) -> bool {
+    selection_count <= 1 || (!rectangular_selection && selection_count <= MAX_SELECTIONS_FOR_LINE_COUNT)
+}
+
 pub fn status_bar_texts(status: &EditorStatus, selections: &[SelectionRange]) -> StatusBarTexts {
     StatusBarTexts {
-        // Languages and other encodings do not exist yet, so these two are fixed.
+        // Languages do not exist yet, so the document type is fixed.
         document_type: "Normal text file".to_owned(),
-        encoding: "UTF-8".to_owned(),
+        encoding: encoding_name(status.encoding).to_owned(),
         document_size: format!(
             "length: {}    lines: {}",
             group_thousands(status.length),
@@ -193,6 +201,7 @@ fn group_thousands(value: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffi::FileEncoding;
 
     fn status() -> EditorStatus {
         EditorStatus {
@@ -203,8 +212,17 @@ mod tests {
             caret_column: 0,
             rectangular_selection: false,
             eol_mode: EolMode::Unix,
+            encoding: FileEncoding::Utf8,
             overtype: false,
         }
+    }
+
+    #[test]
+    fn encoding_panel_names_the_file_encoding() {
+        let ansi = EditorStatus { encoding: FileEncoding::Ansi, ..status() };
+        assert_eq!(status_bar_texts(&ansi, &[range(0, 0, 0, false)]).encoding, "ANSI");
+        let utf16 = EditorStatus { encoding: FileEncoding::Utf16LeBom, ..status() };
+        assert_eq!(status_bar_texts(&utf16, &[range(0, 0, 0, false)]).encoding, "UTF-16 LE BOM");
     }
 
     fn range(char_count: usize, first_line: usize, last_line: usize, ends_at_line_start: bool) -> SelectionRange {
@@ -334,6 +352,20 @@ mod tests {
         assert_eq!(widths.iter().sum::<u32>(), 99);
         assert_eq!(widths, [0, 30, 38, 14, 10, 7, 0]);
         assert_eq!(status_bar_panel_widths(0, &PREFERRED, &CONTENT, TAIL), [0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn line_fields_are_only_needed_where_lines_are_counted() {
+        assert!(selection_lines_matter(1, false));
+        assert!(selection_lines_matter(1, true));
+        assert!(selection_lines_matter(99, false));
+        assert!(!selection_lines_matter(100, false));
+        assert!(!selection_lines_matter(3, true));
+        // The texts are the same whether or not the caller filled the fields in.
+        let editor = EditorStatus { rectangular_selection: true, ..status() };
+        let with_lines = [range(4, 0, 0, false), range(4, 1, 1, false)];
+        let without_lines = [range(4, 0, 0, false), range(4, 0, 0, false)];
+        assert_eq!(status_bar_texts(&editor, &with_lines).position, status_bar_texts(&editor, &without_lines).position);
     }
 
     #[test]

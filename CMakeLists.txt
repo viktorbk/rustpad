@@ -31,6 +31,8 @@ qt_add_executable(editor
     src/EditorStatusBar.h
     src/EditorWidget.cpp
     src/EditorWidget.h
+    src/FileController.cpp
+    src/FileController.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/generated/CommandIds.h
@@ -38,7 +40,7 @@ qt_add_executable(editor
 )
 
 if(EMSCRIPTEN)
-    target_sources(editor PRIVATE src/WasmBrowser.cpp src/WasmBrowser.h)
+    target_sources(editor PRIVATE src/WasmBrowser.cpp src/WasmBrowser.h src/WasmFiles.cpp src/WasmFiles.h)
 endif()
 
 if(EDITOR_TEST_HOOKS AND EMSCRIPTEN)

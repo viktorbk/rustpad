@@ -8,6 +8,7 @@
 #include <functional>
 
 class QAction;
+class QKeySequence;
 class QMenu;
 class QMenuBar;
 class QToolBar;
@@ -32,6 +33,10 @@ public:
     // Ignored for commands without a handler.
     void setEnabled(int id, bool enabled);
     void setChecked(int id, bool checked);
+
+    // Whether the key combination is the shortcut of a command that has a
+    // handler, even if that command is greyed out at the moment.
+    bool ownsShortcut(const QKeySequence &keys) const;
 
     QAction *action(int id) const;
     // Top-level menu by its title without the access-key marker, e.g. "Window".

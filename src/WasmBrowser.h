@@ -33,10 +33,14 @@ void keepMenuShortcutsFromBrowser(QCoreApplication *application);
 // Reads the system clipboard as text through the browser's asynchronous
 // clipboard API, which a key press is not needed for (the browser may ask the
 // user for permission the first time). The callback gets a null string if the
-// browser refuses.
+// browser refuses. A call made while an earlier one is unanswered is ignored.
 void readClipboardText(std::function<void(const QString &)> callback);
 
 // Sets the title shown on the browser tab.
 void setPageTitle(const QString &title);
+
+// Name of the system the browser runs on, as the browser reports it, for
+// example "Windows", "Win32", "macOS" or "Linux x86_64". May be empty.
+QString platformName();
 
 } // namespace wasm_browser
