@@ -1,8 +1,12 @@
-"""Import the menu structure, command ids, shortcuts and icons from Notepad++.
+"""Import the menu structure, command ids, shortcuts, icons and language
+definitions from Notepad++.
 
 Reads Notepad++'s own sources at a pinned release tag and writes:
 
   rust/editor_core/src/menu_data.rs   menu tree, shortcuts and toolbar layout
+  rust/editor_core/src/language_data.rs
+                                      keywords, colours and file extensions of
+                                      the languages listed in LANGUAGES below
   src/generated/CommandIds.h          the command ids used by menu and toolbar
   resources/icons/toolbar/*.bmp       standard toolbar icons
   resources/icons/tabbar/*.ico        tab bar icons
@@ -21,6 +25,7 @@ import argparse
 import re
 import sys
 import urllib.request
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +38,22 @@ SOURCE_FILES = [
     "menuCmdID.h",
     "resource.h",
     "WinControls/WindowsDlg/WindowsDlgRc.h",
+    "ScintillaComponent/ScintillaEditView.cpp",
+    "ScintillaComponent/ScintillaEditView.h",
 ]
+# Notepad++'s default language definitions and colours ("Default (stylers.xml)" theme).
+LANGUAGE_FILES = ["langs.model.xml", "stylers.model.xml"]
+
+# Languages with syntax highlighting: Notepad++'s name for the language, the
+# Language menu command that selects it and the lexer properties Notepad++
+# sets for it with default settings. A language whose set...Lexer function
+# only calls setLexer() needs nothing more than a row here.
+LANGUAGES = {
+    "sql": {"command": "IDM_LANG_SQL", "properties": {"sql.backslash.escapes": "0"}},
+}
+# setLexer(L_X, LIST_0 | LIST_4) hands the lexer's keyword lists 0 and 4 the
+# words langs.model.xml files under these names.
+KEYWORD_CLASSES = ["instre1", "instre2", "type1", "type2", "type3", "type4", "type5", "type6", "type7"]
 TAB_BAR_ICONS = [
     "saved.ico",
     "unsaved.ico",
@@ -193,6 +213,93 @@ def parse_toolbar(main_source: str, rc: str) -> list[tuple[str, str]]:
     return entries
 
 
+def parse_language_names(source: str) -> dict[str, dict]:
+    """Rows of ScintillaEditView::_langNameInfoArray by language name."""
+    rows = re.findall(r'\{L"([^"]+)",\s*L"([^"]*)",\s*L"([^"]*)",\s*(L_\w+),\s*"([^"]*)"\}', source)
+    return {name: {"description": description, "lang_type": lang_type, "lexer": lexer}
+            for name, _short, description, lang_type, lexer in rows}
+
+
+def parse_keyword_lists(sources: list[str], lang_type: str) -> list[int]:
+    """Indexes of the lexer keyword lists Notepad++ fills for a language."""
+    for source in sources:
+        if match := re.search(rf"setLexer\({lang_type},\s*([^)]*)\)", source):
+            return sorted({int(index) for index in re.findall(r"LIST_(\d)", match.group(1))})
+    raise SystemExit(f"{lang_type}: no plain setLexer() call found; this language needs handling by hand")
+
+
+def font_style(text: str) -> tuple[bool, bool, bool]:
+    """Notepad++'s fontStyle attribute: 1 bold, 2 italic, 4 underline."""
+    bits = int(text) if text else 0
+    return bool(bits & 1), bool(bits & 2), bool(bits & 4)
+
+
+def import_languages(tag: str, cache: Path, sources: dict[str, str], ids: dict[str, int]) -> list[dict]:
+    langs = ElementTree.parse(fetch(tag, "langs.model.xml", cache)).getroot()
+    stylers = ElementTree.parse(fetch(tag, "stylers.model.xml", cache)).getroot()
+    names = parse_language_names(sources["ScintillaComponent/ScintillaEditView.cpp"])
+    view_sources = [sources["ScintillaComponent/ScintillaEditView.h"], sources["ScintillaComponent/ScintillaEditView.cpp"]]
+
+    languages = []
+    for name, settings in LANGUAGES.items():
+        definition = langs.find(f"./Languages/Language[@name='{name}']")
+        styler = stylers.find(f"./LexerStyles/LexerType[@name='{name}']")
+        if definition is None or styler is None or name not in names:
+            raise SystemExit(f"language {name} is missing from Notepad++'s definitions")
+        words = {keywords.get("name"): " ".join((keywords.text or "").split()) for keywords in definition.findall("Keywords")}
+        keyword_lists = [(index, words.get(KEYWORD_CLASSES[index], ""))
+                         for index in parse_keyword_lists(view_sources, names[name]["lang_type"])]
+        styles = []
+        for style in styler.findall("WordsStyle"):
+            bold, italic, underline = font_style(style.get("fontStyle", ""))
+            styles.append({"name": style.get("name"), "id": int(style.get("styleID")),
+                           "foreground": style.get("fgColor"), "background": style.get("bgColor"),
+                           "bold": bold, "italic": italic, "underline": underline})
+        languages.append({
+            "name": name, "command": ids[settings["command"]], "lexer": names[name]["lexer"],
+            "description": names[name]["description"], "extensions": definition.get("ext", "").split(),
+            "keyword_lists": [(index, text) for index, text in keyword_lists if text],
+            "properties": sorted(settings["properties"].items()), "styles": sorted(styles, key=lambda style: style["id"]),
+        })
+    normal_text = names["normal"]["description"]
+    return [{"normal_text": normal_text}] + languages
+
+
+def rust_bool(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def write_language_data(header: str, imported: list[dict]) -> None:
+    normal_text, languages = imported[0]["normal_text"], imported[1:]
+    out = [header, "use crate::languages::{LanguageDef, StyleDef};\n",
+           "/// What a document without a language is called.",
+           f"pub const NORMAL_TEXT_DESCRIPTION: &str = {rust_string(normal_text)};\n",
+           "/// Colours are 0xRRGGBB, as in Notepad++'s stylers.model.xml.",
+           "pub static LANGUAGES: &[LanguageDef] = &["]
+    for language in languages:
+        out.append("    LanguageDef {")
+        out.append(f"        command: {language['command']},")
+        out.append(f"        name: {rust_string(language['name'])},")
+        out.append(f"        lexer: {rust_string(language['lexer'])},")
+        out.append(f"        description: {rust_string(language['description'])},")
+        out.append(f"        extensions: &[{', '.join(rust_string(extension) for extension in language['extensions'])}],")
+        out.append("        keyword_lists: &[")
+        out += [f"            ({index}, {rust_string(text)})," for index, text in language["keyword_lists"]]
+        out.append("        ],")
+        out.append("        properties: &[" + ", ".join(
+            f"({rust_string(key)}, {rust_string(value)})" for key, value in language["properties"]) + "],")
+        out.append("        styles: &[")
+        for style in language["styles"]:
+            out.append(f"            // {style['name']}")
+            out.append(f"            StyleDef {{ id: {style['id']}, foreground: 0x{style['foreground']}, "
+                       f"background: 0x{style['background']}, bold: {rust_bool(style['bold'])}, "
+                       f"italic: {rust_bool(style['italic'])}, underline: {rust_bool(style['underline'])} }},")
+        out.append("        ],")
+        out.append("    },")
+    out.append("];")
+    (REPO_ROOT / "rust/editor_core/src/language_data.rs").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+
+
 def rust_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -212,6 +319,7 @@ def main() -> int:
     toolbar = parse_toolbar(sources["Notepad_plus.cpp"], rc)
 
     used = sorted({row["name"] for row in menu if row["kind"] == "Command"} | {name for name, _ in toolbar if name})
+    languages = import_languages(args.tag, cache, sources, ids)
     missing = [name for name in used if name not in ids]
     if missing:
         raise SystemExit(f"command ids without a value: {', '.join(missing)}")
@@ -241,6 +349,8 @@ def main() -> int:
     out.append("}")
     (REPO_ROOT / "rust/editor_core/src/menu_data.rs").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
+    write_language_data(header, languages)
+
     # --- C++: command ids -----------------------------------------------------------
     cpp = [header, "#pragma once\n", "// Command ids, named and numbered as in Notepad++.", "namespace cmd {\n"]
     cpp += [f"inline constexpr int {name} = {ids[name]};" for name in used]
@@ -265,7 +375,7 @@ def main() -> int:
 
     commands = sum(1 for row in menu if row["kind"] == "Command")
     print(f"menu rows: {len(menu)} ({commands} commands), toolbar entries: {len(toolbar)}, "
-          f"command ids: {len(used)}, icons: {len(icon_files)}")
+          f"command ids: {len(used)}, icons: {len(icon_files)}, languages: {len(languages) - 1}")
     return 0
 
 

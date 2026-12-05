@@ -2,6 +2,7 @@
 
 use crate::ffi::{EditorStatus, EolMode, SelectionRange, StatusBarTexts};
 use crate::files::encoding_name;
+use crate::languages::language_description;
 
 /// With more selections than this, the selected-line count is not computed
 /// and "..." is shown instead (Notepad++ uses the same limit).
@@ -16,8 +17,7 @@ pub fn selection_lines_matter(selection_count: usize, rectangular_selection: boo
 
 pub fn status_bar_texts(status: &EditorStatus, selections: &[SelectionRange]) -> StatusBarTexts {
     StatusBarTexts {
-        // Languages do not exist yet, so the document type is fixed.
-        document_type: "Normal text file".to_owned(),
+        document_type: language_description(status.language),
         encoding: encoding_name(status.encoding).to_owned(),
         document_size: format!(
             "length: {}    lines: {}",
@@ -213,8 +213,16 @@ mod tests {
             rectangular_selection: false,
             eol_mode: EolMode::Unix,
             encoding: FileEncoding::Utf8,
+            language: crate::languages::NORMAL_TEXT,
             overtype: false,
         }
+    }
+
+    #[test]
+    fn document_type_panel_names_the_language() {
+        assert_eq!(status_bar_texts(&status(), &[]).document_type, "Normal text file");
+        let sql = EditorStatus { language: crate::menu_data::id::IDM_LANG_SQL, ..status() };
+        assert_eq!(status_bar_texts(&sql, &[]).document_type, "Structured Query Language file");
     }
 
     #[test]

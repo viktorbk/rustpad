@@ -33,6 +33,8 @@ qt_add_executable(editor
     src/EditorWidget.h
     src/FileController.cpp
     src/FileController.h
+    src/Languages.cpp
+    src/Languages.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/generated/CommandIds.h

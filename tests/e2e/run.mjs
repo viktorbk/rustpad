@@ -1139,6 +1139,94 @@ async function main() {
             (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true
             && (await until(async () => !(await unsavedWarning()))) === true, JSON.stringify(await tabs()));
 
+        // Syntax highlighting -----------------------------------------------------------
+        // Style numbers of the SQL lexer, and colours as Scintilla counts them (0xBBGGRR).
+        const SQL = { plain: 0, lineComment: 2, number: 4, keyword: 5, identifier: 11, dataType: 19 };
+        const BLUE = 0xFF0000;
+        const GREEN = 0x008000;
+        const styleAt = (position) => sci('SCI_GETSTYLEAT', position);
+        const stylesAt = (...positions) => Promise.all(positions.map(styleAt));
+        const documentType = async () => (await statusBar())[0];
+        const checked = async (name) => (await command(name)).checked;
+        // Positions in the text below: select at 0, name at 7, int at 23, 42 at 46, the comment at 49.
+        const query = 'select name, cast(x as int) from t where id = 42 -- note';
+        const queryPositions = [0, 7, 23, 46, 49];
+        const queryStyles = [SQL.keyword, SQL.identifier, SQL.dataType, SQL.number, SQL.lineComment];
+        await input.type(query);
+        await sleep(300);
+        check('a new document is normal text: nothing is highlighted and None is ticked in the Language menu',
+            same(await stylesAt(...queryPositions), [0, 0, 0, 0, 0]) && (await documentType()) === 'Normal text file'
+            && (await checked('IDM_LANG_TEXT')) && !(await checked('IDM_LANG_SQL')),
+            `${await stylesAt(...queryPositions)} ${await documentType()}`);
+
+        await clickOn('menu:Language');
+        await clickOn('submenu:S');
+        await clickOn(`item:${CMD.IDM_LANG_SQL}`);
+        check('Language > S > SQL highlights keywords, data types, numbers and comments',
+            (await until(async () => same(await stylesAt(...queryPositions), queryStyles))) === true,
+            String(await stylesAt(...queryPositions)));
+        check('with Notepad++\'s colours: keywords bold blue, comments green',
+            (await sci('SCI_STYLEGETFORE', SQL.keyword)) === BLUE && (await sci('SCI_STYLEGETBOLD', SQL.keyword)) === 1
+            && (await sci('SCI_STYLEGETFORE', SQL.lineComment)) === GREEN && (await sci('SCI_STYLEGETBOLD', SQL.lineComment)) === 0,
+            `${await sci('SCI_STYLEGETFORE', SQL.keyword)} ${await sci('SCI_STYLEGETFORE', SQL.lineComment)}`);
+        check('the status bar names the language and the Language menu ticks it',
+            (await until(async () => (await documentType()) === 'Structured Query Language file')) === true
+            && (await checked('IDM_LANG_SQL')) && !(await checked('IDM_LANG_TEXT')), await documentType());
+        await input.type(' select');
+        check('typing works right after choosing a language, and new text is highlighted too',
+            (await text()) === `${query} select` && (await until(async () => (await styleAt(query.length + 1)) === SQL.lineComment)) === true,
+            JSON.stringify(await text()));
+        await input.press('Enter');
+        await input.type('SELECT 1');
+        check('keywords are recognised in upper case as well',
+            (await until(async () => (await styleAt((await sci('SCI_GETLENGTH')) - 8)) === SQL.keyword)) === true);
+        await screenshot('15-sql-highlighting');
+
+        // Each document has its own language; the colours follow the one that is shown.
+        await trigger('IDM_FILE_NEW');
+        await input.type('select 1');
+        await sleep(300);
+        check('another document stays normal text',
+            same(await stylesAt(0, 7), [0, 0]) && (await documentType()) === 'Normal text file' && (await checked('IDM_LANG_TEXT'))
+            && (await sci('SCI_STYLEGETFORE', SQL.keyword)) === 0, `${await stylesAt(0, 7)} ${await documentType()}`);
+        await clickOn('tab:0');
+        check('switching back shows the SQL document highlighted again',
+            (await until(async () => same(await stylesAt(...queryPositions), queryStyles))) === true
+            && (await sci('SCI_STYLEGETFORE', SQL.keyword)) === BLUE && (await documentType()) === 'Structured Query Language file',
+            `${await stylesAt(...queryPositions)} ${await documentType()}`);
+        await trigger('IDM_LANG_TEXT');
+        check('Language > None (Normal Text) takes the highlighting away',
+            (await until(async () => same(await stylesAt(...queryPositions), [0, 0, 0, 0, 0]))) === true
+            && (await documentType()) === 'Normal text file', `${await stylesAt(...queryPositions)} ${await documentType()}`);
+        check('languages that are not built yet stay greyed out',
+            (await command('IDM_LANG_C')).enabled === false && (await trigger('IDM_LANG_C')) === false);
+
+        // A file's extension chooses the language, when opening and in Save As.
+        await putFile('report.sql', utf8('SELECT id FROM orders;\n'));
+        await openFiles('report.sql');
+        await until(async () => (await titles()).includes('report.sql'));
+        check('opening a .sql file highlights it',
+            (await until(async () => same(await stylesAt(0, 7), [SQL.keyword, SQL.identifier]))) === true
+            && (await documentType()) === 'Structured Query Language file', `${await stylesAt(0, 7)} ${await documentType()}`);
+        await showTab('new 2');
+        await session.evaluate("testFiles.saveName = 'script.sql'");
+        await trigger('IDM_FILE_SAVEAS');
+        check('Save As with a .sql name makes the document SQL',
+            (await until(async () => (await titles()).includes('script.sql'))) === true
+            && (await until(async () => same(await stylesAt(0, 7), [SQL.keyword, SQL.number]))) === true
+            && (await documentType()) === 'Structured Query Language file', `${await titles()} ${await stylesAt(0, 7)}`);
+        await showTab('new 1');
+        await trigger('IDM_LANG_SQL');
+        await session.evaluate("testFiles.saveName = 'plain.txt'");
+        await trigger('IDM_FILE_SAVEAS');
+        await until(async () => (await titles()).includes('plain.txt'));
+        check('a file name that says nothing about the language leaves a chosen language as it is',
+            (await documentType()) === 'Structured Query Language file', await documentType());
+        await trigger('IDM_FILE_CLOSEALL');
+        check('closing these leaves one fresh, plain document',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true
+            && (await documentType()) === 'Normal text file' && (await checked('IDM_LANG_TEXT')), JSON.stringify(await tabs()));
+
         // Browsers without file handles: files come in through an upload field and go out as downloads.
         await session.evaluate(`window.showOpenFilePicker = undefined; window.showSaveFilePicker = undefined;
             globalThis.downloads = [];

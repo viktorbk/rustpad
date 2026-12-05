@@ -6,12 +6,15 @@
 mod commands;
 mod documents;
 mod files;
+mod language_data;
+mod languages;
 mod menu_data;
 mod status_bar;
 
 use commands::{menu_entries, toolbar_entries};
 use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
+use languages::{language_commands, language_description, language_for_file, language_setup};
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 
 /// The app's name, as shown in the page title, the ? menu and the About dialog.
@@ -79,6 +82,8 @@ mod ffi {
         rectangular_selection: bool,
         eol_mode: EolMode,
         encoding: FileEncoding,
+        /// The document's language: the Language menu command that selects it.
+        language: u32,
         overtype: bool,
     }
 
@@ -137,6 +142,39 @@ mod ffi {
         title: String,
     }
 
+    /// Words for one of a lexer's keyword lists.
+    struct KeywordList {
+        index: u8,
+        /// Separated by single spaces.
+        words: String,
+    }
+
+    struct LexerProperty {
+        name: String,
+        value: String,
+    }
+
+    /// How one kind of text (keyword, comment, ...) is drawn.
+    struct TextStyle {
+        /// The lexer's number for this kind of text.
+        id: u8,
+        /// Colours as the editing component takes them: 0xBBGGRR.
+        foreground: u32,
+        background: u32,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+    }
+
+    /// What the editing component needs to highlight a language.
+    struct LanguageSetup {
+        /// Name of the Lexilla lexer; empty for normal text.
+        lexer: String,
+        keywords: Vec<KeywordList>,
+        properties: Vec<LexerProperty>,
+        styles: Vec<TextStyle>,
+    }
+
     extern "Rust" {
         /// The app's name, as shown in the page title and the About dialog.
         fn app_name() -> String;
@@ -166,6 +204,20 @@ mod ffi {
 
         /// Tab indexes to close, highest first. `modified` has one flag per tab.
         fn tabs_to_close(scope: CloseScope, active: usize, modified: &[bool]) -> Vec<usize>;
+
+        /// The Language menu commands that work: "None (Normal Text)" first,
+        /// then one per language with syntax highlighting. A document's
+        /// language is identified by its command.
+        fn language_commands() -> Vec<u32>;
+
+        /// The language a file name stands for, going by its extension; the
+        /// normal text command when the name says nothing.
+        fn language_for_file(name: &str) -> u32;
+
+        /// What the status bar calls a document in this language.
+        fn language_description(command: u32) -> String;
+
+        fn language_setup(command: u32) -> LanguageSetup;
 
         /// Detects a file's encoding and line endings and converts it to UTF-8.
         fn decode_file(bytes: &[u8]) -> DecodedFile;

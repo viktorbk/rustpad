@@ -7,6 +7,7 @@
 #include "EditorStatusBar.h"
 #include "EditorWidget.h"
 #include "FileController.h"
+#include "Languages.h"
 #include "generated/CommandIds.h"
 
 #ifdef EDITOR_TEST_HOOKS
@@ -166,7 +167,9 @@ MainWindow::MainWindow(QWidget *parent)
     setStatusBar(m_statusBar);
 
     configureEditor();
-    m_documents = new DocumentManager(m_editor, m_tabBar, [this] { configureDocument(); }, this);
+    m_documents = new DocumentManager(
+            m_editor, m_tabBar, [this] { configureDocument(); },
+            [this](int language) { languages::attachLexer(*m_editor, language); }, this);
     m_files = new FileController(m_documents, this, m_editor, this);
     connect(m_tabBar, &DocumentTabBar::closeRequested, this, [this](int tabIndex) { m_files->requestCloseTab(tabIndex); });
     connect(m_tabBar, &DocumentTabBar::newTabRequested, this, [this] { m_documents->newDocument(); });
@@ -317,23 +320,27 @@ void MainWindow::registerCommands()
     // Shown as the current choice although choosing another does not work yet.
     for (const auto &[encoding, command] : kEncodingCommands)
         m_commands->setCheckable(command);
-    m_commands->setCheckable(cmd::IDM_LANG_TEXT);
-    m_commands->setChecked(cmd::IDM_LANG_TEXT, true);
+
+    // Language: "None (Normal Text)" and the languages the Rust core knows.
+    for (const std::uint32_t command : editor_core::language_commands()) {
+        const int language = static_cast<int>(command);
+        m_languageCommands.append(language);
+        m_commands->setCheckable(language);
+        m_commands->setHandler(language, [this, language] { m_documents->setLanguage(m_documents->currentId(), language); });
+    }
 }
 
 void MainWindow::configureEditor()
 {
     m_editor->sends(SCI_STYLESETFONT, STYLE_DEFAULT, kEditorFont);
     m_editor->send(SCI_STYLESETSIZE, STYLE_DEFAULT, kEditorFontSize);
-    m_editor->send(SCI_STYLECLEARALL);
+    applyStyles(cmd::IDM_LANG_TEXT);
 
     // Size the horizontal scroll bar to the longest line seen instead of
     // Scintilla's fixed 2000 pixels, so it only appears when a line needs it.
     m_editor->send(SCI_SETSCROLLWIDTH, 1);
     m_editor->send(SCI_SETSCROLLWIDTHTRACKING, 1);
 
-    m_editor->send(SCI_STYLESETFORE, STYLE_LINENUMBER, kLineNumberForeground);
-    m_editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, kLineNumberBackground);
     updateLineNumberMargin();
 
 #ifdef Q_OS_WASM
@@ -351,6 +358,19 @@ void MainWindow::configureEditor()
     // binding would paste Qt's last known text first, giving two pastes.
     m_editor->send(SCI_CLEARCMDKEY, SCK_INSERT | (SCMOD_SHIFT << 16));
 #endif
+}
+
+// The editor's text styles: every style starts as the default one, then come
+// the line numbers and the colours of the language. The styles belong to the
+// editor while each document has its own language, so they are set again
+// when a document in another language is shown.
+void MainWindow::applyStyles(int language)
+{
+    m_editor->send(SCI_STYLECLEARALL);
+    m_editor->send(SCI_STYLESETFORE, STYLE_LINENUMBER, kLineNumberForeground);
+    m_editor->send(SCI_STYLESETBACK, STYLE_LINENUMBER, kLineNumberBackground);
+    languages::applyStyles(*m_editor, language);
+    m_styledLanguage = language;
 }
 
 // Settings Scintilla stores in the document rather than in the editor widget.
@@ -382,6 +402,8 @@ void MainWindow::updateLineNumberMargin()
 
 void MainWindow::refreshUi()
 {
+    if (const int language = m_documents->language(m_documents->currentId()); language != m_styledLanguage)
+        applyStyles(language);
     if (lineNumberDigits() != m_lineNumberDigits)
         updateLineNumberMargin();
     m_documents->refreshModifiedState();
@@ -392,7 +414,8 @@ void MainWindow::refreshUi()
 
 void MainWindow::refreshStatusBar()
 {
-    m_statusBar->showTexts(statusBarTexts(*m_editor, m_documents->encoding(m_documents->currentId())));
+    const int current = m_documents->currentId();
+    m_statusBar->showTexts(statusBarTexts(*m_editor, m_documents->encoding(current), m_documents->language(current)));
 }
 
 void MainWindow::refreshCommandStates()
@@ -413,6 +436,8 @@ void MainWindow::refreshCommandStates()
     m_commands->setEnabled(cmd::IDM_FILE_RENAME, m_documents->isUntitled(currentId));
     for (const auto &[encoding, command] : kEncodingCommands)
         m_commands->setChecked(command, encoding == m_documents->encoding(currentId));
+    for (const int language : std::as_const(m_languageCommands))
+        m_commands->setChecked(language, language == m_documents->language(currentId));
 #ifdef Q_OS_WASM
     // The browser asks before the page is left while changes are unsaved.
     if (anyModified != m_unsavedWarning) {

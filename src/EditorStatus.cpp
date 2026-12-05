@@ -3,6 +3,7 @@
 #include <Scintilla.h>
 #include <ScintillaEditBase.h>
 
+#include <cstdint>
 #include <vector>
 
 namespace {
@@ -26,7 +27,8 @@ std::size_t toSize(sptr_t value)
 
 } // namespace
 
-editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor, editor_core::FileEncoding encoding)
+editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor, editor_core::FileEncoding encoding,
+                                           int language)
 {
     const sptr_t caret = editor.send(SCI_GETCURRENTPOS);
 
@@ -39,6 +41,7 @@ editor_core::StatusBarTexts statusBarTexts(const ScintillaEditBase &editor, edit
     status.rectangular_selection = editor.send(SCI_SELECTIONISRECTANGLE) != 0;
     status.eol_mode = eolMode(editor.send(SCI_GETEOLMODE));
     status.encoding = encoding;
+    status.language = static_cast<std::uint32_t>(language);
     status.overtype = editor.send(SCI_GETOVERTYPE) != 0;
 
     const sptr_t selectionCount = editor.send(SCI_GETSELECTIONS);

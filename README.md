@@ -13,15 +13,14 @@ A Notepad++-style text editor that runs in the browser as WebAssembly.
 
 A text editor with typing, keyboard navigation and selection, mouse selection,
 undo/redo, clipboard, line numbers, resizing and high-DPI rendering, plus the
-status bar, menu bar, toolbar, tabs and file handling described below. No
-syntax highlighting, search or settings yet.
+status bar, menu bar, toolbar, tabs, file handling and syntax highlighting
+described below. No search or settings yet.
 
 Status bar with Notepad++'s six panels: document type, length and line count,
 caret line/column with position or selection size, line endings, encoding and
 INS/OVR. The texts and counting rules live in the Rust core
-(`rust/editor_core/src/status_bar.rs`). Document type and encoding are fixed
-("Normal text file", "UTF-8") until languages and encodings exist, and the
-panels are display-only. The panels have Notepad++'s widths where there is
+(`rust/editor_core/src/status_bar.rs`). The document type is the document's
+language and the encoding that of its file; the panels are display-only. The panels have Notepad++'s widths where there is
 room. In a narrow window the document type panel gives way first, then the
 unused room inside the other panels, so the texts stay whole as long as they
 fit (`status_bar_panel_widths` in the Rust core).
@@ -75,6 +74,20 @@ Files (`FileController`, `WasmFiles`):
   asynchronous clipboard API, which may ask for permission once; Ctrl+V does
   not need it. If the browser refuses, a message says so and nothing is
   pasted.
+
+Syntax highlighting (`Languages`, `languages.rs`):
+
+- Lexilla, the lexer library Notepad++ uses, does the highlighting. Keywords,
+  colours, file extensions and the status bar wording are imported from
+  Notepad++ (`langs.model.xml`, `stylers.model.xml`) into
+  `rust/editor_core/src/language_data.rs`.
+- Working so far: SQL. A language is chosen in the Language menu or by the
+  file's extension when a file is opened or saved under a new name; Language >
+  None (Normal Text) switches it off. Each document has its own language.
+- Adding a language whose Notepad++ setup is a plain `setLexer()` call takes a
+  row in `LANGUAGES` in `tools/import_notepad_plus_plus.py` and a rerun of that
+  script; languages with special handling in Notepad++ (C-like languages,
+  HTML/XML and others) need code as well. Folding is not built yet.
 
 Browser-specific behaviour worth knowing:
 

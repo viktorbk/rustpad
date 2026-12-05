@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QMainWindow>
 
 class Commands;
@@ -27,6 +28,7 @@ private:
     void registerCommands();
     void configureEditor();
     void configureDocument();
+    void applyStyles(int language);
     int lineNumberDigits() const;
     void updateLineNumberMargin();
 
@@ -52,5 +54,9 @@ private:
     QToolButton *m_listButton = nullptr;
     QToolButton *m_closeButton = nullptr;
     int m_lineNumberDigits = 0;
+    // The Language menu commands that work, and the language whose colours
+    // the editor has at the moment.
+    QList<int> m_languageCommands;
+    int m_styledLanguage = 0;
     bool m_unsavedWarning = false;
 };

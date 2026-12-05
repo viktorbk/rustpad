@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor_core/src/lib.rs.h"
+#include "generated/CommandIds.h"
 
 #include <Scintilla.h>
 
@@ -27,8 +28,10 @@ class DocumentManager : public QObject
 public:
     // `configureDocument` is called for each new document once the editor
     // shows it, to apply settings Scintilla keeps per document.
-    DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabBar,
-                    std::function<void()> configureDocument, QObject *parent = nullptr);
+    // `attachLanguage` is called with the editor pointing at a document whose
+    // language was set, to give that document the language's lexer.
+    DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabBar, std::function<void()> configureDocument,
+                    std::function<void(int language)> attachLanguage, QObject *parent = nullptr);
 
     // A new empty document named "new N". Returns its id.
     int newDocument();
@@ -64,6 +67,10 @@ public:
     bool isUntitled(int id) const;
     int fileId(int id) const;
     editor_core::FileEncoding encoding(int id) const;
+    // The Language menu command of the document's language; cmd::IDM_LANG_TEXT
+    // for normal text.
+    int language(int id) const;
+    void setLanguage(int id, int language);
     // The document that has this file open, or 0.
     int documentForFile(int fileId) const;
     // An untouched "new N" document, the kind an opened file replaces.
@@ -95,6 +102,7 @@ private:
         bool modified = false;
         int fileId = 0;
         editor_core::FileEncoding encoding = editor_core::FileEncoding::Utf8;
+        int language = cmd::IDM_LANG_TEXT;
         // View state while another document is shown.
         sptr_t anchor = 0;
         sptr_t caret = 0;
@@ -113,10 +121,13 @@ private:
     // shown document back.
     void withDocument(int id, const std::function<void()> &action);
     void setModified(int id, bool modified);
+    // Gives the document the language its file name stands for, if any.
+    void useLanguageOfFile(int id, const QString &name);
 
     ScintillaEditBase *m_editor;
     DocumentTabBar *m_tabBar;
     std::function<void()> m_configureDocument;
+    std::function<void(int)> m_attachLanguage;
     QHash<int, Document> m_documents;
     int m_nextId = 1;
     int m_shownId = 0;

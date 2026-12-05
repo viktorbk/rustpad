@@ -18,11 +18,13 @@ QString toQString(const rust::String &text)
 } // namespace
 
 DocumentManager::DocumentManager(ScintillaEditBase *editor, DocumentTabBar *tabBar,
-                                 std::function<void()> configureDocument, QObject *parent)
+                                 std::function<void()> configureDocument,
+                                 std::function<void(int language)> attachLanguage, QObject *parent)
     : QObject(parent)
     , m_editor(editor)
     , m_tabBar(tabBar)
     , m_configureDocument(std::move(configureDocument))
+    , m_attachLanguage(std::move(attachLanguage))
 {
     connect(m_tabBar, &QTabBar::currentChanged, this, [this](int tabIndex) { showDocument(tabIndex); });
 
@@ -51,6 +53,7 @@ int DocumentManager::addFileDocument(const QString &name, const QByteArray &text
     document.fileId = fileId;
     document.encoding = encoding;
     loadText(text, eolMode);
+    useLanguageOfFile(id, name);
     emit changed();
     return id;
 }
@@ -275,7 +278,34 @@ void DocumentManager::setFile(int id, const QString &name, int fileId)
     document->untitledNumber = 0;
     document->fileId = fileId;
     m_tabBar->setTabText(indexOf(id), name);
+    useLanguageOfFile(id, name);
     emit changed();
+}
+
+int DocumentManager::language(int id) const
+{
+    return m_documents.value(id).language;
+}
+
+void DocumentManager::setLanguage(int id, int language)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end() || document->language == language)
+        return;
+    document->language = language;
+    withDocument(id, [&] { m_attachLanguage(language); });
+    emit changed();
+}
+
+// As in Notepad++, a file name that says nothing about the language leaves
+// the document's language as it is.
+void DocumentManager::useLanguageOfFile(int id, const QString &name)
+{
+    const QByteArray utf8 = name.toUtf8();
+    const int language = static_cast<int>(
+            editor_core::language_for_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
+    if (language != cmd::IDM_LANG_TEXT)
+        setLanguage(id, language);
 }
 
 void DocumentManager::markSaved(int id)

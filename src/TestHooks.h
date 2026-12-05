@@ -34,7 +34,8 @@ struct Subjects {
 //   command(id)               {enabled, checked, text} or null
 //   trigger(id)               runs a command as its menu item would
 //   rect(what)                [x, y, width, height] in page coordinates, or null, for
-//                             "menu:<title>", "item:<id>" (in the open menu), "tool:<id>",
+//                             "menu:<title>", "item:<id>" (in the open menu),
+//                             "submenu:<text>" (a row that opens a submenu), "tool:<id>",
 //                             "tab:<index>", "tabclose:<index>", "button:new|list|close",
 //                             "popup" (the open menu or dialog), "dialogbutton:<text>",
 //                             "editor" (the text area)

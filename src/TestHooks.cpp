@@ -75,6 +75,18 @@ QRect rectFor(const QString &what)
             if (menu && menu->isVisible() && action && menu->actions().contains(action))
                 return globalRect(menu, menu->actionGeometry(action));
         }
+    } else if (kind == QLatin1String("submenu")) {
+        // A row that opens a submenu, by its text, in whichever menu is open.
+        const QList<QWidget *> topLevels = QApplication::topLevelWidgets();
+        for (QWidget *widget : topLevels) {
+            auto *menu = qobject_cast<QMenu *>(widget);
+            if (!menu || !menu->isVisible())
+                continue;
+            for (QAction *action : menu->actions()) {
+                if (action->menu() && QString(action->text()).remove(QLatin1Char('&')) == argument)
+                    return globalRect(menu, menu->actionGeometry(action));
+            }
+        }
     } else if (kind == QLatin1String("tool")) {
         if (QAction *action = s.commands->action(argument.toInt()))
             return globalRect(s.toolBar->widgetForAction(action));
