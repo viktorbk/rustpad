@@ -36,7 +36,8 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   handler. Working so far: File > New, Open, Reload from Disk, Save, Save As,
   Save a Copy As, Save All, Rename, Close, Close All and Close Multiple
   Documents; Edit > Undo, Redo, Cut, Copy, Paste, Delete, Select All, Insert,
-  Copy to Clipboard, Indent, Convert Case to and Line Operations; View >
+  Copy to Clipboard, Indent, Convert Case to, Line Operations,
+  Comment/Uncomment, EOL Conversion and Blank Operations; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
   the Language menu; the Window document list; ? > About.
 - Each tab is a Scintilla document shown in the one editor widget
@@ -59,6 +60,15 @@ Edit commands (`EditCommands`, `text_ops.rs`):
 - Copy to Clipboard copies names. A browser tells a page the name of a file
   and never its folder, so "Full File path" is the name too, and Copy Current
   Dir. Path stays greyed out.
+- Comment/Uncomment uses the comment symbols of the document's language,
+  imported from Notepad++'s `langs.model.xml`; normal text has none, so the
+  commands do nothing there. A language without a line comment (HTML, CSS)
+  gets its start and end symbols around each line, and one without a block
+  comment (Python) a line comment from Block Comment, as in Notepad++.
+- EOL Conversion changes every line ending of the document and the one new
+  lines get. The menu offers the two the document does not have.
+- Blank Operations work on the whole document, or on the lines of the
+  selection. The tab width is the editor's (4).
 
 Files (`FileController`, `WasmFiles`):
 

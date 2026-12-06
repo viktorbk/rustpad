@@ -183,6 +183,7 @@ MainWindow::MainWindow(QWidget *parent)
     registerCommands();
     m_editCommands = new EditCommands(
             m_editor, m_documents, m_commands, [this](const QString &title, const QString &text) { showNotice(title, text); }, this);
+    connect(m_editCommands, &EditCommands::stateChanged, this, [this] { refreshUi(); });
 
     // Scintilla reports changes of content, caret or selection here, and also
     // every scroll step, which changes nothing the bars show.

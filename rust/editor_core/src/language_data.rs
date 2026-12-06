@@ -235,6 +235,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_0), (1, WORDS_1), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -274,6 +275,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_3)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // INSTRUCTION WORD
@@ -296,6 +298,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_4), (1, WORDS_5), (2, WORDS_6), (3, WORDS_7), (4, WORDS_8), (5, WORDS_9), (6, WORDS_10), (7, WORDS_11)],
         properties: &[("fold", "1"), ("fold.asm.comment.explicit", "1"), ("fold.asm.comment.multiline", "1"), ("fold.asm.syntax.based", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -322,6 +325,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_12), (1, WORDS_13), (2, WORDS_14), (3, WORDS_15)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -345,6 +349,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_16), (1, WORDS_17), (2, WORDS_18), (4, WORDS_19), (5, WORDS_20)],
         properties: &[("asp.default.language", "2"), ("fold", "1"), ("fold.compact", "0"), ("fold.html", "1"), ("fold.hypertext.comment", "1")],
         word_chars: "",
+        comment_line: "'", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -441,6 +446,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_21), (1, WORDS_22), (2, WORDS_23), (3, WORDS_24), (4, WORDS_25), (5, WORDS_26)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.preprocessor", "1")],
         word_chars: "",
+        comment_line: ";", comment_start: "#CS", comment_end: "#CE",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -468,6 +474,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_27), (1, WORDS_28), (2, WORDS_29), (3, WORDS_30), (4, WORDS_31)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_#",
+        comment_line: "#", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITE SPACE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT: /* */
@@ -496,6 +503,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_32), (1, WORDS_33), (2, WORDS_34), (3, WORDS_35), (4, WORDS_36), (5, WORDS_37), (6, WORDS_38), (7, WORDS_39), (8, WORDS_40)],
         properties: &[("fold", "1"), ("fold.baan.inner.level", "1"), ("fold.baan.keywords.based", "1"), ("fold.baan.sections", "1"), ("fold.baan.syntax.based", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.preprocessor", "1"), ("lexer.baan.styling.within.preprocessor", "1")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$:",
+        comment_line: "|", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x808040), background: Some(0xFFFFFF), bold: true, italic: true, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -533,6 +541,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_41)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFA448), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // ERROR
@@ -567,6 +576,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_42)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "REM", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -588,6 +598,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_43)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -614,6 +625,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_44), (1, WORDS_45), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -652,6 +664,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_46), (1, WORDS_47), (2, WORDS_48)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "(*", comment_end: "*)",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // IDENTIFIER
@@ -679,6 +692,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_49), (2, WORDS_50)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -706,6 +720,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_51), (1, WORDS_52), (2, WORDS_53)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "*>", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -733,6 +748,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_54), (1, WORDS_55)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x669999), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -761,6 +777,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_56), (1, WORDS_57), (3, WORDS_58)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -793,6 +810,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_59), (1, WORDS_60), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -832,6 +850,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_61), (1, WORDS_62), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -870,6 +889,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_63), (1, WORDS_64), (4, WORDS_65), (6, WORDS_66)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -902,6 +922,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_67)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -936,6 +957,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -955,6 +977,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_68), (1, WORDS_69), (2, WORDS_70), (3, WORDS_71), (4, WORDS_72), (5, WORDS_73)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT STYLE
             StyleDef { id: 1, foreground: Some(0xd00000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT COMMENT
@@ -993,6 +1016,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("lexer.errorlist.escape.sequences", "1"), ("lexer.errorlist.value.separate", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT STYLE
             StyleDef { id: 1, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // PYTHON Error
@@ -1048,6 +1072,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("lexer.escseq.colour.text", "1")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT on DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // BLACK on DEFAULT
@@ -1224,6 +1249,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_74), (1, WORDS_75), (2, WORDS_76)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1248,6 +1274,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_77), (1, WORDS_78), (2, WORDS_79), (3, WORDS_80), (4, WORDS_81), (5, WORDS_82)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%-",
+        comment_line: "\\", comment_start: "(", comment_end: ")",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITESPACE
             StyleDef { id: 1, foreground: Some(0x009933), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1272,6 +1299,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_83), (1, WORDS_84), (2, WORDS_85)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "!", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1298,6 +1326,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_83), (1, WORDS_84), (2, WORDS_85)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "C", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1324,6 +1353,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_86), (1, WORDS_87)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1351,6 +1381,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_88), (1, WORDS_89), (2, WORDS_2), (3, WORDS_90)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.backquoted.strings", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -1391,6 +1422,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_91), (1, WORDS_92), (2, WORDS_93), (3, WORDS_94), (4, WORDS_95)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -1413,6 +1445,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_96)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // IDENTIFIER
@@ -1442,6 +1475,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_97), (1, WORDS_98), (2, WORDS_99), (3, WORDS_100)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1469,6 +1503,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_16), (1, WORDS_17), (2, WORDS_18), (4, WORDS_19), (5, WORDS_20)],
         properties: &[("asp.default.language", "2"), ("fold", "1"), ("fold.compact", "0"), ("fold.html", "1"), ("fold.hypertext.comment", "1")],
         word_chars: "",
+        comment_line: "", comment_start: "<!--", comment_end: "-->",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -1565,6 +1600,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1583,6 +1619,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_101), (1, WORDS_102), (2, WORDS_103), (3, WORDS_104), (4, WORDS_105)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1608,6 +1645,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x7F0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // RECSTART
@@ -1638,6 +1676,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_106), (1, WORDS_107), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -1673,6 +1712,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_17), (1, WORDS_108), (2, WORDS_2), (3, WORDS_109)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.backquoted.strings", "2"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -1710,6 +1750,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_110), (1, WORDS_111)],
         properties: &[("fold", "1"), ("fold.compact", "0"), ("lexer.json.escape.sequence", "1")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0xFF8000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // NUMBER
@@ -1736,6 +1777,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_110), (1, WORDS_111)],
         properties: &[("fold", "1"), ("fold.compact", "0"), ("lexer.json.allow.comments", "1"), ("lexer.json.escape.sequence", "1")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0xFF8000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // NUMBER
@@ -1762,6 +1804,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_16), (1, WORDS_17), (2, WORDS_18), (4, WORDS_19), (5, WORDS_20)],
         properties: &[("asp.default.language", "2"), ("fold", "1"), ("fold.compact", "0"), ("fold.html", "1"), ("fold.hypertext.comment", "1")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -1858,6 +1901,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_112), (1, WORDS_113), (2, WORDS_114)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // STRING
@@ -1880,6 +1924,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_115)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -1903,6 +1948,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITE SPACE
             StyleDef { id: 1, foreground: Some(0xAA0000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMAND
@@ -1928,6 +1974,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_116), (1, WORDS_117), (2, WORDS_118), (3, WORDS_119)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1964,6 +2011,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -1983,6 +2031,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_120)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2004,6 +2053,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_121), (1, WORDS_122), (2, WORDS_123), (3, WORDS_124), (4, WORDS_125), (5, WORDS_126)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: true, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: true, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2031,6 +2081,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_127), (1, WORDS_128), (2, WORDS_129)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DIVSION OF LEADING WHITESPACE IN LINE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2061,6 +2112,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_130)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITE SPACE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2089,6 +2141,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_131), (1, WORDS_132), (2, WORDS_133)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%-",
+        comment_line: "\\", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITE SPACE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2112,6 +2165,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_134), (1, WORDS_135), (2, WORDS_136)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2143,6 +2197,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_137), (1, WORDS_138), (2, WORDS_139), (3, WORDS_140), (4, WORDS_141), (5, WORDS_142)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT TEXT STYLE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // SINGLE-LINE COMMENT
@@ -2174,6 +2229,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_143)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.preprocessor", "1")],
         word_chars: "",
+        comment_line: "", comment_start: "{", comment_end: "}",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // IDENTIFIER
@@ -2201,6 +2257,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_144)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0xFF80C0), background: Some(0xFFFFFF), bold: true, italic: true, underline: false, eol_filled: false, hidden: false }, // ERROR
@@ -2254,6 +2311,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_16), (1, WORDS_17), (2, WORDS_18), (4, WORDS_19), (5, WORDS_20)],
         properties: &[("asp.default.language", "2"), ("fold", "1"), ("fold.compact", "0"), ("fold.html", "1"), ("fold.hypertext.comment", "1")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -2350,6 +2408,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_145), (1, WORDS_146), (2, WORDS_147), (3, WORDS_148)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2378,6 +2437,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_149), (1, WORDS_150), (2, WORDS_151), (3, WORDS_152), (5, WORDS_153)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "<#", comment_end: "#>",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2407,6 +2467,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2425,6 +2486,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_154), (1, WORDS_155)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2452,6 +2514,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_156), (1, WORDS_157)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.quotes.python", "1"), ("lexer.python.decorator.attributes", "1"), ("lexer.python.identifier.attributes", "1")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2492,6 +2555,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_158), (1, WORDS_159)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("lexer.gdscript.keywords2.no.sub.identifiers", "1"), ("lexer.gdscript.whinge.level", "1")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2529,6 +2593,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_160), (1, WORDS_161), (2, WORDS_162)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("lexer.r.escape.sequence", "1")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2557,6 +2622,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_163), (1, WORDS_164), (2, WORDS_165), (3, WORDS_166), (4, WORDS_167), (5, WORDS_168), (6, WORDS_169)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.raku.comment.multiline", "1"), ("fold.raku.comment.pod", "1")],
         word_chars: "",
+        comment_line: "#", comment_start: "`{", comment_end: "}",
         styles: &[
             StyleDef { id: 0, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0xFF80C0), background: Some(0xFFFFFF), bold: true, italic: true, underline: false, eol_filled: false, hidden: false }, // ERROR
@@ -2598,6 +2664,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_170), (1, WORDS_171), (2, WORDS_172)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789?!.'+-*&|=_~",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // ANY OTHER TEXT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // LINE COMMENT
@@ -2639,6 +2706,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";;", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2665,6 +2733,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_173)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2703,6 +2772,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_174)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // ERROR
@@ -2736,6 +2806,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_175), (1, WORDS_176), (2, WORDS_177)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_#",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // WHITESPACE
             StyleDef { id: 1, foreground: Some(0x007F00), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // BLOCK COMMENT
@@ -2775,6 +2846,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_178), (1, WORDS_179), (2, WORDS_180), (3, WORDS_181)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "*", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2800,6 +2872,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_182)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: ";", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2823,6 +2896,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_183)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "\"", comment_end: "\"",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // STRING
@@ -2852,6 +2926,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_184), (1, WORDS_185), (2, WORDS_186), (3, WORDS_187)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.preprocessor", "1")],
         word_chars: "",
+        comment_line: "//", comment_start: "(*", comment_end: "*)",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -2883,6 +2958,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_188), (1, WORDS_189), (2, WORDS_190)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "*", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x808080), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // IDENTIFIERS
@@ -2904,6 +2980,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_191), (4, WORDS_192)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("sql.backslash.escapes", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2927,6 +3004,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x7F0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // RECSTART
@@ -2957,6 +3035,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_193), (1, WORDS_194), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -2995,6 +3074,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_195), (1, WORDS_196), (2, WORDS_197), (3, WORDS_198), (4, WORDS_199)],
         properties: &[],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -3029,6 +3109,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x7F0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // RECSTART
@@ -3055,6 +3136,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0xFF8000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // SPECIAL
@@ -3073,6 +3155,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_200)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: true, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -3100,6 +3183,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_18)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "'", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0xFF0000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // NUMBER
@@ -3120,6 +3204,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // SPECIAL
@@ -3158,6 +3243,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_201), (1, WORDS_202), (2, WORDS_2)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.cpp.comment.explicit", "0"), ("fold.preprocessor", "1"), ("lexer.cpp.backquoted.strings", "1"), ("lexer.cpp.track.preprocessor", "0")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
             StyleDef { id: 2, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT LINE
@@ -3195,6 +3281,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_203), (1, WORDS_204)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0"), ("fold.preprocessor", "1")],
         word_chars: "",
+        comment_line: "//", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -3219,6 +3306,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_205), (1, WORDS_206), (2, WORDS_207), (3, WORDS_208), (4, WORDS_209), (5, WORDS_210)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "--", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT
@@ -3247,6 +3335,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_211), (1, WORDS_212), (2, WORDS_213), (3, WORDS_214)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "%", comment_start: "/*", comment_end: "*/",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x808000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // MAJOR
@@ -3282,6 +3371,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(5, WORDS_20)],
         properties: &[("fold", "1"), ("fold.compact", "0"), ("fold.html", "1"), ("fold.hypertext.comment", "1"), ("lexer.xml.allow.scripts", "0")],
         word_chars: "",
+        comment_line: "", comment_start: "<!--", comment_end: "-->",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: true, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x0000FF), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // TAG
@@ -3322,6 +3412,7 @@ pub static LANGUAGES: &[LanguageDef] = &[
         keyword_lists: &[(0, WORDS_215)],
         properties: &[("fold", "1"), ("fold.comment", "1"), ("fold.compact", "0")],
         word_chars: "",
+        comment_line: "#", comment_start: "", comment_end: "",
         styles: &[
             StyleDef { id: 0, foreground: Some(0x000000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // DEFAULT
             StyleDef { id: 1, foreground: Some(0x008000), background: Some(0xFFFFFF), bold: false, italic: false, underline: false, eol_filled: false, hidden: false }, // COMMENT

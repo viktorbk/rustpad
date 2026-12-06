@@ -38,6 +38,13 @@ constexpr std::array kCaseCommands = {
     cmd::IDM_EDIT_INVERTCASE,         cmd::IDM_EDIT_RANDOMCASE,
 };
 
+// The EOL Conversion commands and the line ending each one stands for.
+constexpr std::array<std::pair<int, int>, 3> kEolCommands = {{
+    {cmd::IDM_FORMAT_TODOS, SC_EOL_CRLF},
+    {cmd::IDM_FORMAT_TOUNIX, SC_EOL_LF},
+    {cmd::IDM_FORMAT_TOMAC, SC_EOL_CR},
+}};
+
 rust::Slice<const std::uint8_t> bytesOf(const QByteArray &bytes)
 {
     return {reinterpret_cast<const std::uint8_t *>(bytes.constData()), static_cast<std::size_t>(bytes.size())};
@@ -143,14 +150,42 @@ void EditCommands::registerCommands()
     sortCommand(cmd::IDM_EDIT_SORTLINES_LENGTH_DESCENDING, LineSort::Length, true);
     m_commands->setHandler(cmd::IDM_EDIT_SORTLINES_LOCALE_ASCENDING, [this] { sortLinesInLocaleOrder(false); });
     m_commands->setHandler(cmd::IDM_EDIT_SORTLINES_LOCALE_DESCENDING, [this] { sortLinesInLocaleOrder(true); });
+
+    // Comment/Uncomment. Notepad++'s names: "block" comments are the ones made
+    // line by line, "stream" comments the ones with a start and an end.
+    using editor_core::CommentMode;
+    m_commands->setHandler(cmd::IDM_EDIT_BLOCK_COMMENT, [this] { commentLines(CommentMode::Toggle); });
+    m_commands->setHandler(cmd::IDM_EDIT_BLOCK_COMMENT_SET, [this] { commentLines(CommentMode::Comment); });
+    m_commands->setHandler(cmd::IDM_EDIT_BLOCK_UNCOMMENT, [this] { commentLines(CommentMode::Uncomment); });
+    m_commands->setHandler(cmd::IDM_EDIT_STREAM_COMMENT, [this] { commentStream(); });
+    m_commands->setHandler(cmd::IDM_EDIT_STREAM_UNCOMMENT, [this] { uncommentStream(true); });
+
+    // EOL Conversion
+    for (const auto &[command, eolMode] : kEolCommands)
+        m_commands->setHandler(command, [this, eolMode] { convertEol(eolMode); });
+
+    // Blank Operations
+    using editor_core::TabConversion;
+    m_commands->setHandler(cmd::IDM_EDIT_TRIMTRAILING, [this] { trim(false, true); });
+    m_commands->setHandler(cmd::IDM_EDIT_TRIMLINEHEAD, [this] { trim(true, false); });
+    m_commands->setHandler(cmd::IDM_EDIT_TRIM_BOTH, [this] { trim(true, true); });
+    m_commands->setHandler(cmd::IDM_EDIT_EOL2WS, [this] { eolToSpace(); });
+    m_commands->setHandler(cmd::IDM_EDIT_TRIMALL, [this] { trimAndJoin(); });
+    m_commands->setHandler(cmd::IDM_EDIT_TAB2SW, [this] { convertTabs(TabConversion::TabsToSpaces); });
+    m_commands->setHandler(cmd::IDM_EDIT_SW2TAB_LEADING, [this] { convertTabs(TabConversion::SpacesToTabsLeading); });
+    m_commands->setHandler(cmd::IDM_EDIT_SW2TAB_ALL, [this] { convertTabs(TabConversion::SpacesToTabsAll); });
 }
 
-// Like Notepad++, the case commands are only offered with text selected.
+// Like Notepad++, the case commands are only offered with text selected, and
+// EOL Conversion offers the two line endings the document does not have.
 void EditCommands::refreshStates()
 {
     const bool hasSelection = send(SCI_GETSELECTIONEMPTY) == 0;
     for (const int command : kCaseCommands)
         m_commands->setEnabled(command, hasSelection);
+    const sptr_t eolMode = send(SCI_GETEOLMODE);
+    for (const auto &[command, mode] : kEolCommands)
+        m_commands->setEnabled(command, mode != eolMode);
 }
 
 // --- helpers --------------------------------------------------------------------------
@@ -586,5 +621,297 @@ void EditCommands::insertBlankLine(bool above)
         else
             m_editor->sends(SCI_INSERTTEXT, static_cast<uptr_t>(send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(line)) + eol.size()), eol.constData());
         send(SCI_SETEMPTYSELECTION, static_cast<uptr_t>(send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(line + 1))));
+    }
+}
+
+// --- Comment/Uncomment ----------------------------------------------------------------------
+
+// Comments, uncomments or toggles the lines the selection touches, each line
+// for itself. A language without a line comment gets its start and end
+// symbols around each line instead.
+bool EditCommands::commentLines(editor_core::CommentMode mode)
+{
+    const editor_core::CommentSymbols symbols =
+            editor_core::language_comments(static_cast<std::uint32_t>(m_documents->language(m_documents->currentId())));
+    bool wrap = false;
+    if (symbols.line.empty()) {
+        if (symbols.start.empty() || symbols.end.empty())
+            return false;
+        // Taking such comments away is done wherever they start and end.
+        if (mode == editor_core::CommentMode::Uncomment)
+            return uncommentStream(false);
+        wrap = true;
+    }
+
+    const sptr_t selectionStart = send(SCI_GETSELECTIONSTART);
+    const sptr_t selectionEnd = send(SCI_GETSELECTIONEND);
+    const bool caretAtStart = send(SCI_GETCURRENTPOS) < selectionEnd;
+    const sptr_t startLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(selectionStart));
+    sptr_t endLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(selectionEnd));
+    // A selection that ends at the start of a line does not take that line in.
+    if (endLine > startLine && selectionEnd == send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(endLine)))
+        --endLine;
+
+    const sptr_t blockStart = send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(startLine));
+    const sptr_t blockEnd = send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(endLine));
+    const editor_core::CommentResult result = editor_core::comment_lines(
+            bytesOf(textOf(blockStart, blockEnd)), static_cast<std::size_t>(selectionStart - blockStart),
+            static_cast<std::size_t>(selectionEnd - blockStart), mode, symbols, wrap);
+    if (result.changed) {
+        replaceRange(blockStart, blockEnd, toByteArray(result.text));
+        // The selection keeps to the text it held, with the caret at the end it was at.
+        const sptr_t start = blockStart + static_cast<sptr_t>(result.selection_start);
+        const sptr_t end = blockStart + static_cast<sptr_t>(result.selection_end);
+        send(SCI_SETSEL, static_cast<uptr_t>(caretAtStart ? end : start), caretAtStart ? start : end);
+    }
+
+    // No line comment was there to remove: perhaps a start-and-end comment is.
+    if (mode == editor_core::CommentMode::Uncomment && result.uncommented == 0)
+        return uncommentStream(false);
+    return true;
+}
+
+// Puts the language's start and end symbols around the selection, or around
+// the text of the caret's line.
+bool EditCommands::commentStream()
+{
+    const editor_core::CommentSymbols symbols =
+            editor_core::language_comments(static_cast<std::uint32_t>(m_documents->language(m_documents->currentId())));
+    if (symbols.start.empty() || symbols.end.empty())
+        return !symbols.line.empty() && commentLines(editor_core::CommentMode::Comment);
+
+    const QByteArray opening = QByteArray(symbols.start.data(), static_cast<qsizetype>(symbols.start.size())) + ' ';
+    const QByteArray closing = ' ' + QByteArray(symbols.end.data(), static_cast<qsizetype>(symbols.end.size()));
+    sptr_t start = send(SCI_GETSELECTIONSTART);
+    sptr_t end = send(SCI_GETSELECTIONEND);
+    const bool caretAtStart = send(SCI_GETCURRENTPOS) < end;
+    if (end <= start) {
+        const sptr_t line = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(start));
+        start = send(SCI_GETLINEINDENTPOSITION, static_cast<uptr_t>(line));
+        end = send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(line));
+    }
+
+    send(SCI_BEGINUNDOACTION);
+    m_editor->sends(SCI_INSERTTEXT, static_cast<uptr_t>(start), opening.constData());
+    start += opening.size();
+    end += opening.size();
+    m_editor->sends(SCI_INSERTTEXT, static_cast<uptr_t>(end), closing.constData());
+    send(SCI_SETSEL, static_cast<uptr_t>(caretAtStart ? end : start), caretAtStart ? start : end);
+    send(SCI_ENDUNDOACTION);
+    return true;
+}
+
+// Removes the start-and-end comments the selection lies in or holds, one
+// after the other, the way Notepad++'s undoStreamComment finds them: by
+// looking for the symbols before and after both ends of the selection.
+bool EditCommands::uncommentStream(bool tryLines)
+{
+    const editor_core::CommentSymbols symbols =
+            editor_core::language_comments(static_cast<std::uint32_t>(m_documents->language(m_documents->currentId())));
+    if (symbols.start.empty() || symbols.end.empty())
+        return !symbols.line.empty() && tryLines && commentLines(editor_core::CommentMode::Uncomment);
+
+    const QByteArray startSymbol(symbols.start.data(), static_cast<qsizetype>(symbols.start.size()));
+    const QByteArray endSymbol(symbols.end.data(), static_cast<qsizetype>(symbols.end.size()));
+    // A search from a later to an earlier position goes backwards.
+    const auto find = [this](const QByteArray &text, sptr_t from, sptr_t to) {
+        send(SCI_SETTARGETRANGE, static_cast<uptr_t>(from), to);
+        return send(SCI_SEARCHINTARGET, static_cast<uptr_t>(text.size()), reinterpret_cast<sptr_t>(text.constData()));
+    };
+    // A comment lies around a position if the nearest symbol before it is a
+    // start and the nearest after it an end.
+    struct Around {
+        sptr_t startBefore;
+        sptr_t endBefore;
+        sptr_t startAfter;
+        sptr_t endAfter;
+        bool comment() const
+        {
+            return startBefore != -1 && endAfter != -1 && (endBefore == -1 || startBefore >= endBefore)
+                    && (startAfter == -1 || endAfter <= startAfter);
+        }
+    };
+    const auto around = [&](sptr_t position, sptr_t length) {
+        return Around{find(startSymbol, position, 0), find(endSymbol, position, 0), find(startSymbol, position, length),
+                      find(endSymbol, position, length)};
+    };
+
+    bool removedAny = false;
+    send(SCI_BEGINUNDOACTION);
+    for (;;) {
+        const sptr_t selectionStart = send(SCI_GETSELECTIONSTART);
+        const sptr_t selectionEnd = send(SCI_GETSELECTIONEND);
+        const bool caretAtStart = send(SCI_GETCURRENTPOS) < selectionEnd;
+        const sptr_t length = send(SCI_GETLENGTH);
+        send(SCI_SETSEARCHFLAGS, SCFIND_WORDSTART);
+
+        sptr_t commentStart = -1;
+        sptr_t commentEnd = -1;
+        const Around atStart = around(selectionStart, length);
+        if (atStart.comment()) {
+            commentStart = atStart.startBefore;
+            commentEnd = atStart.endAfter;
+        } else {
+            const Around atEnd = around(selectionEnd, length);
+            if (atEnd.comment()) {
+                commentStart = atEnd.startBefore;
+                commentEnd = atEnd.endAfter;
+            } else if (atStart.startAfter != -1 && atStart.startAfter < selectionEnd && atEnd.endBefore != -1
+                       && atEnd.endBefore > selectionStart) {
+                // A whole comment inside the selection: the first one.
+                commentStart = atStart.startAfter;
+                commentEnd = atStart.endAfter;
+            } else {
+                break;
+            }
+        }
+        removedAny = true;
+
+        // The end symbol goes first, so that the start symbol's position holds.
+        // One space on the inner side of each symbol goes with it.
+        sptr_t startLength = startSymbol.size();
+        sptr_t endLength = endSymbol.size();
+        if (commentEnd > 0 && send(SCI_GETCHARAT, static_cast<uptr_t>(commentEnd - 1)) == ' ') {
+            ++endLength;
+            --commentEnd;
+        }
+        send(SCI_DELETERANGE, static_cast<uptr_t>(commentEnd), endLength);
+        if (send(SCI_GETCHARAT, static_cast<uptr_t>(commentStart + startLength)) == ' ')
+            ++startLength;
+        send(SCI_DELETERANGE, static_cast<uptr_t>(commentStart), startLength);
+
+        sptr_t start = selectionStart;
+        if (selectionStart > commentStart)
+            start -= qMin(startLength, selectionStart - commentStart);
+        sptr_t end = selectionEnd - startLength;
+        if (selectionEnd >= commentEnd + endLength)
+            end -= endLength;
+        else if (selectionEnd > commentEnd)
+            end -= selectionEnd - commentEnd;
+        end = qMax(end, start);
+        send(SCI_SETSEL, static_cast<uptr_t>(caretAtStart ? end : start), caretAtStart ? start : end);
+    }
+    send(SCI_ENDUNDOACTION);
+    return removedAny;
+}
+
+// --- EOL Conversion -------------------------------------------------------------------------
+
+// Gives every line of the document the line ending, and has new lines get it too.
+void EditCommands::convertEol(int eolMode)
+{
+    send(SCI_SETEOLMODE, static_cast<uptr_t>(eolMode));
+    send(SCI_CONVERTEOLS, static_cast<uptr_t>(eolMode));
+    emit stateChanged();
+}
+
+// --- Blank Operations -------------------------------------------------------------------------
+
+bool EditCommands::hasColumnSelection() const
+{
+    const sptr_t mode = send(SCI_GETSELECTIONMODE);
+    return mode == SC_SEL_RECTANGLE || mode == SC_SEL_THIN;
+}
+
+// Trims the lines of the selection, taken as whole lines, or of the document.
+void EditCommands::trim(bool leading, bool trailing)
+{
+    if (hasColumnSelection())
+        return;
+    const sptr_t caret = send(SCI_GETCURRENTPOS);
+    const bool wholeDocument = send(SCI_GETANCHOR) == caret;
+    sptr_t start = 0;
+    sptr_t end = send(SCI_GETLENGTH);
+    if (!wholeDocument) {
+        const sptr_t selectionEnd = send(SCI_GETSELECTIONEND);
+        const sptr_t endLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(selectionEnd));
+        start = send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(send(SCI_GETSELECTIONSTART)))));
+        end = selectionEnd == send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(endLine))
+                ? selectionEnd
+                : send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(endLine));
+    }
+
+    // Where the caret is in its line, to put it back: replacing the text
+    // would leave it at the start of what was replaced.
+    const sptr_t caretLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(caret));
+    const sptr_t caretLineStart = send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(caretLine));
+    const sptr_t caretIndent = send(SCI_GETLINEINDENTPOSITION, static_cast<uptr_t>(caretLine)) - caretLineStart;
+    const sptr_t firstVisibleLine = send(SCI_GETFIRSTVISIBLELINE);
+
+    const editor_core::LinesResult result = editor_core::trim_lines(bytesOf(textOf(start, end)), leading, trailing);
+    if (!result.changed)
+        return;
+    replaceRange(start, end, toByteArray(result.text));
+    if (wholeDocument) {
+        const sptr_t lineStart = send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(caretLine));
+        const sptr_t offset = qMax<sptr_t>(0, caret - caretLineStart - (leading ? caretIndent : 0));
+        send(SCI_GOTOPOS, static_cast<uptr_t>(qMin(lineStart + offset, send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(caretLine)))));
+        send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(firstVisibleLine));
+    } else {
+        send(SCI_SETSEL, static_cast<uptr_t>(start), start + static_cast<sptr_t>(result.text.size()));
+    }
+}
+
+// Joins the lines of the selection or of the document with spaces.
+void EditCommands::eolToSpace()
+{
+    if (hasColumnSelection())
+        return;
+    send(send(SCI_GETANCHOR) == send(SCI_GETCURRENTPOS) ? SCI_TARGETWHOLEDOCUMENT : SCI_TARGETFROMSELECTION);
+    send(SCI_LINESJOIN);
+}
+
+void EditCommands::trimAndJoin()
+{
+    send(SCI_BEGINUNDOACTION);
+    const bool wholeDocument = send(SCI_GETANCHOR) == send(SCI_GETCURRENTPOS);
+    trim(true, true);
+    if (wholeDocument || send(SCI_GETANCHOR) != send(SCI_GETCURRENTPOS))
+        eolToSpace();
+    send(SCI_ENDUNDOACTION);
+}
+
+// Tabs to spaces or spaces to tabs, in the lines of the selection or in the
+// whole document.
+void EditCommands::convertTabs(editor_core::TabConversion conversion)
+{
+    if (hasColumnSelection())
+        return;
+    const sptr_t caret = send(SCI_GETCURRENTPOS);
+    const sptr_t caretLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(caret));
+    const sptr_t caretOffset = caret - send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(caretLine));
+    const bool wholeDocument = send(SCI_GETANCHOR) == caret;
+
+    sptr_t startLine = 0;
+    sptr_t endLine = send(SCI_GETLINECOUNT) - 1;
+    sptr_t lastLine = endLine;
+    if (!wholeDocument) {
+        const sptr_t selectionEnd = send(SCI_GETSELECTIONEND);
+        startLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(send(SCI_GETSELECTIONSTART)));
+        endLine = lastLine = send(SCI_LINEFROMPOSITION, static_cast<uptr_t>(selectionEnd));
+        // A selection that ends at the start of a line does not take that line in.
+        if (selectionEnd == send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(endLine)))
+            lastLine = endLine - 1;
+    }
+    if (lastLine < startLine)
+        return;
+
+    const sptr_t start = send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(startLine));
+    const sptr_t end = send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(lastLine));
+    const editor_core::TabsResult result = editor_core::convert_tabs(
+            bytesOf(textOf(start, end)), static_cast<std::size_t>(send(SCI_GETTABWIDTH)), conversion,
+            static_cast<std::size_t>(caretLine - startLine), static_cast<std::size_t>(caretOffset));
+    if (!result.changed)
+        return;
+
+    const sptr_t firstVisibleLine = send(SCI_GETFIRSTVISIBLELINE);
+    replaceRange(start, end, toByteArray(result.text));
+    if (wholeDocument) {
+        send(SCI_GOTOPOS, static_cast<uptr_t>(send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(caretLine)) + static_cast<sptr_t>(result.caret_offset)));
+        send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(firstVisibleLine));
+    } else {
+        send(SCI_SETSEL, static_cast<uptr_t>(send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(startLine))),
+             lastLine != endLine ? send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(endLine))
+                                 : send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(endLine)));
     }
 }

@@ -405,6 +405,9 @@ def import_languages(tag: str, cache: Path, sources: dict[str, str], ids: dict[s
             "name": name, "command": ids[command], "lexer": names[setup["lexer"]]["lexer"],
             "description": names[lang_type]["description"],
             "extensions": (definitions[name].get("ext", "") if name in definitions else "").split(),
+            # What Edit > Comment/Uncomment puts around text in this language.
+            "comments": [(definitions[name].get(attribute) or "") if name in definitions else ""
+                         for attribute in ("commentLine", "commentStart", "commentEnd")],
             "keyword_lists": [(index, text) for index, text in keyword_lists if text],
             "properties": sorted(setup["properties"].items()), "word_chars": setup.get("word_chars", ""),
             "styles": [styles[style_id] for style_id in sorted(styles)],
@@ -449,6 +452,7 @@ def write_language_data(header: str, imported: dict) -> None:
         out.append("        properties: &[" + ", ".join(
             f"({rust_string(key)}, {rust_string(value)})" for key, value in language["properties"]) + "],")
         out.append(f"        word_chars: {rust_string(language['word_chars'])},")
+        out.append("        comment_line: {}, comment_start: {}, comment_end: {},".format(*map(rust_string, language["comments"])))
         out.append("        styles: &[")
         for style in language["styles"]:
             out.append(f"            StyleDef {{ id: {style['id']}, foreground: {rust_colour(style['foreground'])}, "

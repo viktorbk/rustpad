@@ -997,6 +997,130 @@ async function main() {
         }
         await setText('ok');
 
+        // Edit > Comment/Uncomment, EOL Conversion, Blank Operations -----------------------------
+        // Like setText, with the Tab key for tabs.
+        const setTextWithTabs = async (content) => {
+            await undoAll();
+            await reset();
+            for (const [index, part] of content.split('\t').entries()) {
+                if (index > 0) await input.press('Tab');
+                await input.type(part);
+            }
+        };
+        const selectFromStart = async (from, to) => {
+            await input.press('Home', { ctrl: true });
+            for (let step = 0; step < from; step++) await input.press('ArrowRight');
+            for (let step = from; step < to; step++) await input.press('ArrowRight', { shift: true });
+        };
+
+        await setText('abc');
+        await trigger('IDM_EDIT_BLOCK_COMMENT');
+        check('in normal text, which has no comments, the comment commands do nothing', (await text()) === 'abc', JSON.stringify(await text()));
+
+        await trigger('IDM_LANG_SQL');
+        const sqlLines = 'select 1\n  from t\n\nwhere x';
+        await setText(sqlLines);
+        await input.press('a', { ctrl: true });
+        const toggleKeyCancelled = await browserDefaultCancelled('q', { ctrl: true });
+        const commentedSql = '-- select 1\n  -- from t\n\n-- where x';
+        check('Ctrl+Q comments the selected lines after their indent, leaves empty lines alone and keeps the text selected',
+            (await text()) === withEol(commentedSql) && same(await selection(), [3, withEol(commentedSql).length]) && toggleKeyCancelled === true,
+            `${JSON.stringify(await text())} ${await selection()} cancelled ${toggleKeyCancelled}`);
+        await input.press('q', { ctrl: true });
+        check('Ctrl+Q again takes the comments away', (await text()) === withEol(sqlLines) && same(await selection(), [0, withEol(sqlLines).length]),
+            `${JSON.stringify(await text())} ${await selection()}`);
+        await input.press('Home', { ctrl: true });
+        await input.press('ArrowDown');
+        const commentKeyCancelled = await browserDefaultCancelled('k', { ctrl: true });
+        check('Ctrl+K comments the caret\'s line', (await text()) === withEol('select 1\n  -- from t\n\nwhere x') && commentKeyCancelled === true,
+            `${JSON.stringify(await text())} cancelled ${commentKeyCancelled}`);
+        await input.press('k', { ctrl: true, shift: true });
+        check('Ctrl+Shift+K uncomments it', ...await becomes(sqlLines));
+
+        await setText('select a from t');
+        await selectFromStart(7, 8);
+        await input.press('q', { ctrl: true, shift: true });
+        check('Ctrl+Shift+Q puts a block comment around the selection',
+            (await text()) === 'select /* a */ from t' && same(await selection(), [10, 11]), `${JSON.stringify(await text())} ${await selection()}`);
+        await trigger('IDM_EDIT_STREAM_UNCOMMENT');
+        check('Block Uncomment removes the comment the selection lies in',
+            (await text()) === 'select a from t' && same(await selection(), [7, 8]), `${JSON.stringify(await text())} ${await selection()}`);
+        await setText('a /* b */ c /* d */ e');
+        await input.press('a', { ctrl: true });
+        await trigger('IDM_EDIT_STREAM_UNCOMMENT');
+        check('and every block comment inside a selection', ...await becomes('a b c d e'));
+
+        await trigger('IDM_LANG_HTML');
+        await setText('<p>x</p>');
+        await trigger('IDM_EDIT_BLOCK_COMMENT');
+        const commentedHtml = await text();
+        await trigger('IDM_EDIT_BLOCK_COMMENT');
+        check('a language without line comments (HTML) gets its start and end symbols around each line',
+            commentedHtml === '<!-- <p>x</p> -->' && (await text()) === '<p>x</p>', `${JSON.stringify(commentedHtml)} then ${JSON.stringify(await text())}`);
+        await trigger('IDM_LANG_PYTHON');
+        await setText('x = 1');
+        await trigger('IDM_EDIT_STREAM_COMMENT');
+        check('a language without block comments (Python) gets a line comment from Block Comment', ...await becomes('# x = 1'));
+        await trigger('IDM_LANG_TEXT');
+
+        // EOL Conversion changes every line ending, and what Enter types from then on.
+        const ownEolCommand = { '\r\n': 'IDM_FORMAT_TODOS', '\n': 'IDM_FORMAT_TOUNIX', '\r': 'IDM_FORMAT_TOMAC' }[eol];
+        await setText('a\nb\nc');
+        check('EOL Conversion offers the line endings the document does not have',
+            same(await enabled('IDM_FORMAT_TODOS', 'IDM_FORMAT_TOUNIX', 'IDM_FORMAT_TOMAC'), [eol !== '\r\n', eol !== '\n', eol !== '\r']));
+        await trigger(eol === '\n' ? 'IDM_FORMAT_TODOS' : 'IDM_FORMAT_TOUNIX');
+        const otherEol = eol === '\n' ? '\r\n' : '\n';
+        const otherEolName = eol === '\n' ? 'Windows (CR LF)' : 'Unix (LF)';
+        await input.press('Enter');
+        check('converting changes every line ending, the status bar, and what Enter types',
+            (await text()) === `a${otherEol}b${otherEol}c${otherEol}` && (await until(async () => (await statusBar())[3] === otherEolName)) === true,
+            `${JSON.stringify(await text())} ${JSON.stringify(await statusBar())}`);
+        await trigger('IDM_FORMAT_TOMAC');
+        check('Macintosh (CR)', (await text()) === 'a\rb\rc\r' && (await until(async () => (await statusBar())[3] === 'Macintosh (CR)')) === true
+            && !(await command('IDM_FORMAT_TOMAC')).enabled, JSON.stringify(await text()));
+        await setText('one line');
+        await trigger(eol === '\n' ? 'IDM_FORMAT_TODOS' : 'IDM_FORMAT_TOUNIX');
+        check('a document of one line has nothing to convert, and still takes the new line ending',
+            (await text()) === 'one line' && (await until(async () => (await statusBar())[3] === otherEolName)) === true, JSON.stringify(await statusBar()));
+        await trigger(ownEolCommand);
+        check('and converting back restores the line ending it had', (await until(async () => (await statusBar())[3] === eolName)) === true, JSON.stringify(await statusBar()));
+
+        // Blank Operations
+        await setTextWithTabs('  a b  \n\tc\t\n d');
+        await trigger('IDM_EDIT_TRIMTRAILING');
+        check('Trim Trailing Space, with the caret staying where it was',
+            (await text()) === withEol('  a b\n\tc\n d') && (await caret()) === withEol('  a b\n\tc\n d').length, `${JSON.stringify(await text())} caret ${await caret()}`);
+        await trigger('IDM_EDIT_TRIMLINEHEAD');
+        check('Trim Leading Space', ...await becomes('a b\nc\nd'));
+        await setText(' a \n b \n c ');
+        await input.press('Home', { ctrl: true });
+        await input.press('ArrowDown', { shift: true });
+        await input.press('ArrowDown', { shift: true });
+        await trigger('IDM_EDIT_TRIM_BOTH');
+        check('Trim Leading and Trailing Space works on the selected lines only, and they stay selected',
+            (await text()) === withEol('a\nb\n c ') && same(await selection(), [0, withEol('a\nb\n').length]), `${JSON.stringify(await text())} ${await selection()}`);
+        await setText('a\nb\nc');
+        await trigger('IDM_EDIT_EOL2WS');
+        check('EOL to Space', ...await becomes('a b c'));
+        await setText('  a  \n  b  ');
+        await trigger('IDM_EDIT_TRIMALL');
+        check('Trim both and EOL to Space', ...await becomes('a b'));
+        await input.press('z', { ctrl: true });
+        check('which is one step for Undo', ...await becomes('  a  \n  b  '));
+
+        await setTextWithTabs('\tx\n\t\ty');
+        await trigger('IDM_EDIT_TAB2SW');
+        check('TAB to Space', ...await becomes('    x\n        y'));
+        await trigger('IDM_EDIT_SW2TAB_ALL');
+        check('Space to TAB (All) turns them back', ...await becomes('\tx\n\t\ty'));
+        await setText('    a    b');
+        await trigger('IDM_EDIT_SW2TAB_LEADING');
+        const leadingTabs = await text();
+        await trigger('IDM_EDIT_SW2TAB_ALL');
+        check('Space to TAB (Leading) converts the indent only, (All) every run that reaches a tab stop',
+            leadingTabs === '\ta    b' && (await text()) === '\ta\t b', `${JSON.stringify(leadingTabs)} then ${JSON.stringify(await text())}`);
+        await setText('ok');
+
         // Many tabs ------------------------------------------------------------------
         for (let extra = 0; extra < 30; extra++) await session.evaluate(`editorTest.trigger(${CMD.IDM_FILE_NEW})`);
         await sleep(400);

@@ -17,10 +17,11 @@ use commands::{menu_entries, toolbar_entries};
 use detect::{detect_language, language_from_first_line};
 use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
-use languages::{language_commands, language_description, language_for_file, language_setup};
+use languages::{language_commands, language_comments, language_description, language_for_file, language_setup};
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 use text_ops::{
-    convert_case, format_date_time, remove_consecutive_duplicate_lines, remove_duplicate_lines, remove_empty_lines, sort_lines,
+    comment_lines, convert_case, convert_tabs, format_date_time, remove_consecutive_duplicate_lines, remove_duplicate_lines,
+    remove_empty_lines, sort_lines, trim_lines,
 };
 
 /// The app's name, as shown in the page title, the ? menu and the About dialog.
@@ -185,6 +186,57 @@ mod ffi {
         failed_line: i64,
     }
 
+    /// The choices of Edit > Blank Operations that turn tabs into spaces or back.
+    #[derive(Debug, PartialEq, Eq)]
+    enum TabConversion {
+        TabsToSpaces,
+        /// Only in the white space a line starts with.
+        SpacesToTabsLeading,
+        SpacesToTabsAll,
+    }
+
+    struct TabsResult {
+        text: Vec<u8>,
+        changed: bool,
+        /// Where the caret is in its line afterwards, as a byte offset.
+        caret_offset: usize,
+    }
+
+    /// What Edit > Comment/Uncomment does to each line.
+    #[derive(Debug, PartialEq, Eq)]
+    enum CommentMode {
+        Toggle,
+        Comment,
+        Uncomment,
+    }
+
+    /// The comment symbols of a language and its rules for them.
+    struct CommentSymbols {
+        /// Starts a comment that runs to the end of the line; empty if the
+        /// language has none.
+        line: String,
+        /// Start and end of a comment that can stop anywhere; empty if the
+        /// language has none.
+        start: String,
+        end: String,
+        /// A space follows the line symbol when a line is commented.
+        space_after_line_symbol: bool,
+        /// The line symbol goes in the first column instead of after the indent.
+        at_line_start: bool,
+        /// Empty lines are commented too.
+        empty_lines_too: bool,
+    }
+
+    struct CommentResult {
+        text: Vec<u8>,
+        changed: bool,
+        /// Where the selection is afterwards, as offsets into the text.
+        selection_start: usize,
+        selection_end: usize,
+        /// How many lines had a comment removed.
+        uncommented: u32,
+    }
+
     /// Words for one of a lexer's keyword lists.
     struct KeywordList {
         index: u8,
@@ -305,6 +357,29 @@ mod ffi {
 
         /// Removes empty lines, and with `blank_too` lines of spaces and tabs.
         fn remove_empty_lines(text: &[u8], blank_too: bool, ends_document: bool) -> LinesResult;
+
+        /// Removes spaces and tabs from the start or the end of each line.
+        fn trim_lines(text: &[u8], leading: bool, trailing: bool) -> LinesResult;
+
+        /// Converts between tabs and spaces in a block of whole lines. The
+        /// caret is given and returned as a line of the block and a byte
+        /// offset into that line.
+        fn convert_tabs(text: &[u8], tab_width: usize, conversion: TabConversion, caret_line: usize, caret_offset: usize) -> TabsResult;
+
+        /// The comment symbols of a language, by its Language menu command.
+        fn language_comments(command: u32) -> CommentSymbols;
+
+        /// Comments, uncomments or toggles each line of a block; with `wrap`
+        /// by putting the start and end symbols around each line. See
+        /// `text_ops.rs` for the arguments.
+        fn comment_lines(
+            block: &[u8],
+            selection_start: usize,
+            selection_end: usize,
+            mode: CommentMode,
+            symbols: &CommentSymbols,
+            wrap: bool,
+        ) -> CommentResult;
 
         /// Formats a date and time with a Windows picture such as
         /// "yyyy-MM-dd HH:mm:ss".

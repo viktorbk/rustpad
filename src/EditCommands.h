@@ -30,9 +30,15 @@ public:
     EditCommands(ScintillaEditBase *editor, DocumentManager *documents, Commands *commands, Notify notify,
                  QObject *parent = nullptr);
 
-    // Greys out the commands that need a selection. Call when the selection
-    // may have changed.
+    // Greys out the commands that need a selection, and the line ending the
+    // document has already. Call when the selection or the document may have
+    // changed.
     void refreshStates();
+
+signals:
+    // Something the status bar or the menus show has changed without the text
+    // changing: the document's line ending.
+    void stateChanged();
 
 private:
     void registerCommands();
@@ -56,6 +62,19 @@ private:
     void splitLines();
     void joinLines();
     void insertBlankLine(bool above);
+
+    // Each returns whether the language has the comment symbols it needs.
+    bool commentLines(editor_core::CommentMode mode);
+    bool commentStream();
+    bool uncommentStream(bool tryLines);
+
+    void convertEol(int eolMode);
+
+    void trim(bool leading, bool trailing);
+    void eolToSpace();
+    void trimAndJoin();
+    void convertTabs(editor_core::TabConversion conversion);
+    bool hasColumnSelection() const;
 
     sptr_t send(unsigned int message, uptr_t wParam = 0, sptr_t lParam = 0) const;
     QByteArray textOf(sptr_t start, sptr_t end) const;

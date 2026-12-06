@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use crate::ffi::{LineSort, LinesResult, TextCase};
+use crate::ffi::{CommentMode, CommentResult, CommentSymbols, LineSort, LinesResult, TabConversion, TabsResult, TextCase};
 
 /// A small generator for the commands that shuffle: the same seed gives the
 /// same result, which the tests rely on. The caller supplies the seed.
@@ -474,6 +474,295 @@ pub fn remove_empty_lines(text: &[u8], blank_too: bool, ends_document: bool) -> 
     result(text, joined)
 }
 
+// --- Blank Operations ----------------------------------------------------------------------
+
+/// Removes spaces and tabs from the start of each line, from the end, or both.
+pub fn trim_lines(text: &[u8], leading: bool, trailing: bool) -> LinesResult {
+    let blank = |byte: &u8| matches!(byte, b' ' | b'\t');
+    let mut trimmed = Vec::with_capacity(text.len());
+    for (line, text_length) in lines_with_endings(text) {
+        let content = &line[..text_length];
+        let start = if leading { content.iter().take_while(|byte| blank(byte)).count() } else { 0 };
+        let end = if trailing { text_length - content.iter().rev().take_while(|byte| blank(byte)).count() } else { text_length };
+        trimmed.extend_from_slice(&content[start.min(end)..end]);
+        trimmed.extend_from_slice(&line[text_length..]);
+    }
+    result(text, trimmed)
+}
+
+/// Replaces each tab in a line by the spaces that reach the same column.
+/// Returns the new line and where a caret at byte `caret` of the old one is.
+fn tabs_to_spaces(source: &[u8], tab_width: usize, caret: usize) -> (Vec<u8>, usize) {
+    let mut converted = Vec::with_capacity(source.len());
+    let (mut column, mut new_caret) = (0, 0);
+    for (index, byte) in source.iter().enumerate() {
+        let before_caret = index < caret;
+        if *byte == b'\t' {
+            let spaces = tab_width - column % tab_width;
+            converted.extend(std::iter::repeat_n(b' ', spaces));
+            column += spaces;
+            new_caret += if before_caret { spaces } else { 0 };
+        } else {
+            converted.push(*byte);
+            new_caret += usize::from(before_caret);
+            // Bytes that continue a UTF-8 character take no column.
+            column += usize::from(byte & 0xC0 != 0x80);
+        }
+    }
+    (converted, new_caret)
+}
+
+/// Replaces runs of spaces that reach a tab stop by tabs, everywhere in the
+/// line or only before its first other character. This is Notepad++'s
+/// `wsTabConvert`, step for step: a single space is only replaced when a
+/// space or a tab follows it, and spaces in front of a tab are swallowed by
+/// that tab.
+fn spaces_to_tabs(source: &[u8], tab_width: usize, only_leading: bool, caret: usize) -> (Vec<u8>, usize) {
+    let at = |index: usize| source.get(index).copied().unwrap_or(0);
+    let mut converted = Vec::with_capacity(source.len());
+    let mut new_caret = 0;
+    let (mut column, mut tab_stop) = (0, tab_width - 1);
+    // Spaces seen from `index` on that have not been written yet.
+    let mut pending = 0;
+    let mut past_indent = false;
+    let mut index = 0;
+    'bytes: while at(index) != 0 {
+        if !past_indent {
+            while at(index + pending) == b' ' {
+                if column + pending != tab_stop {
+                    pending += 1;
+                    continue;
+                }
+                tab_stop += tab_width;
+                if pending >= 1 {
+                    converted.push(b'\t');
+                    index += pending;
+                    column += pending + 1;
+                    pending = 0;
+                    new_caret += usize::from(index <= caret);
+                    index += 1;
+                    continue 'bytes;
+                } else if matches!(at(index + 1), b' ' | b'\t') {
+                    // One space at a tab stop becomes a tab when white space follows.
+                    converted.push(b'\t');
+                    index += 1;
+                    column += 1;
+                    new_caret += usize::from(index <= caret);
+                } else {
+                    converted.push(at(index));
+                    column += 1;
+                    new_caret += usize::from(index <= caret);
+                    index += 1;
+                    continue 'bytes;
+                }
+            }
+            if at(index) == b' ' && at(index + pending) == b'\t' {
+                converted.push(b'\t');
+                index += pending;
+                column = tab_stop + 1;
+                tab_stop += tab_width;
+                pending = 0;
+                new_caret += usize::from(index <= caret);
+                index += 1;
+                continue;
+            }
+        }
+        if only_leading {
+            past_indent = true;
+        }
+        let byte = at(index);
+        if byte == 0 {
+            break;
+        }
+        converted.push(byte);
+        pending = 0;
+        if byte == b'\t' {
+            column = tab_stop + 1;
+            tab_stop += tab_width;
+        } else if byte & 0xC0 != 0x80 {
+            column += 1;
+            if column % tab_width == 0 {
+                tab_stop += tab_width;
+            }
+        }
+        new_caret += usize::from(index < caret);
+        index += 1;
+    }
+    (converted, new_caret)
+}
+
+/// Converts between tabs and spaces in a block of whole lines. `caret_line`
+/// and `caret_offset` say where the caret is, as a line of the block and a
+/// byte offset into it; the result says where it is in that line afterwards.
+pub fn convert_tabs(text: &[u8], tab_width: usize, conversion: TabConversion, caret_line: usize, caret_offset: usize) -> TabsResult {
+    let tab_width = tab_width.max(1);
+    let mut converted = Vec::with_capacity(text.len());
+    let mut caret = caret_offset;
+    let mut changed = false;
+    for (index, (line, text_length)) in lines_with_endings(text).into_iter().enumerate() {
+        let content = &line[..text_length];
+        let line_caret = if index == caret_line { caret_offset } else { 0 };
+        let (new_content, new_caret) = match conversion {
+            TabConversion::TabsToSpaces if !content.contains(&b'\t') => (content.to_vec(), line_caret),
+            TabConversion::TabsToSpaces => tabs_to_spaces(content, tab_width, line_caret),
+            TabConversion::SpacesToTabsLeading => spaces_to_tabs(content, tab_width, true, line_caret),
+            TabConversion::SpacesToTabsAll => spaces_to_tabs(content, tab_width, false, line_caret),
+            _ => (content.to_vec(), line_caret),
+        };
+        if new_content != content {
+            changed = true;
+            if index == caret_line {
+                caret = new_caret;
+            }
+        }
+        converted.extend_from_slice(&new_content);
+        converted.extend_from_slice(&line[text_length..]);
+    }
+    TabsResult { text: converted, changed, caret_offset: caret }
+}
+
+// --- Comment/Uncomment ---------------------------------------------------------------------
+
+fn starts_with_ignoring_case(text: &[u8], symbol: &[u8]) -> bool {
+    text.len() >= symbol.len() && text[..symbol.len()].eq_ignore_ascii_case(symbol)
+}
+
+/// Comments, uncomments or toggles each line of a block, as Notepad++'s
+/// `doBlockComment` does: with the language's line symbol, or, when the
+/// language has none (`wrap`), by putting its start and end symbols around
+/// each line. Text is commented after the line's indent, and an uncommented
+/// line gives up one space after the symbol along with it.
+///
+/// `block` runs from the start of the first line to the end of the last
+/// one's text. `selection_start` and `selection_end` are where the selection
+/// is, as offsets into the block; the result says where they are afterwards.
+pub fn comment_lines(
+    block: &[u8], selection_start: usize, selection_end: usize, mode: CommentMode, symbols: &CommentSymbols, wrap: bool,
+) -> CommentResult {
+    let line_symbol = symbols.line.as_bytes();
+    let (start_symbol, end_symbol) = (symbols.start.as_bytes(), symbols.end.as_bytes());
+    let comment = [line_symbol, if symbols.space_after_line_symbol { b" " } else { b"" }].concat();
+    let (opening, closing) = ([start_symbol, b" "].concat(), [b" ", end_symbol].concat());
+
+    let lines = lines_with_endings(block);
+    let last = lines.len() - 1;
+    // Positions are offsets into the text as it is while it is being rewritten.
+    let (mut start, mut end) = (selection_start as isize, selection_end as isize);
+    let mut rewritten = Vec::with_capacity(block.len() + lines.len() * (comment.len() + opening.len() + closing.len()));
+    let mut uncommented = 0;
+
+    for (index, (line, text_length)) in lines.iter().enumerate() {
+        let (first, is_last) = (index == 0, index == last);
+        let content = &line[..*text_length];
+        let line_start = rewritten.len() as isize;
+        let line_end = line_start + content.len() as isize;
+        let mut indent = content.iter().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
+        // Empty lines are left alone, unless the language comments them too.
+        if indent == content.len() && !symbols.empty_lines_too {
+            rewritten.extend_from_slice(line);
+            continue;
+        }
+        if symbols.at_line_start {
+            indent = 0;
+        }
+        let text = &content[indent..];
+        let line_indent = line_start + indent as isize;
+        // Where the end of the selection is after `removed` bytes went from this line.
+        let end_after_removal = |end: isize, removed: isize| {
+            if end > line_indent + removed {
+                end - removed
+            } else if end > line_indent {
+                // Not onto the line ending of the line before.
+                line_indent + isize::from(line_indent == line_start && !first)
+            } else {
+                end
+            }
+        };
+
+        if mode != CommentMode::Comment {
+            if !wrap && starts_with_ignoring_case(text, line_symbol) {
+                let with_space = comment.len() > line_symbol.len() && text.get(line_symbol.len()) == Some(&b' ');
+                let removed = line_symbol.len() + usize::from(with_space);
+                rewritten.extend_from_slice(&content[..indent]);
+                rewritten.extend_from_slice(&text[removed..]);
+                rewritten.extend_from_slice(&line[*text_length..]);
+                let removed = removed as isize;
+                if first {
+                    start = if start > line_indent + removed { start - removed } else { start.min(line_indent) };
+                }
+                end = if is_last { end_after_removal(end, removed) } else { end - removed };
+                uncommented += 1;
+                continue;
+            }
+            let wrapped = wrap
+                && starts_with_ignoring_case(text, start_symbol)
+                && text.len() >= end_symbol.len()
+                && text[text.len() - end_symbol.len()..].eq_ignore_ascii_case(end_symbol);
+            if wrapped {
+                let opening_length = start_symbol.len() + usize::from(text.get(start_symbol.len()) == Some(&b' '));
+                let space_before_closing = text.len() > end_symbol.len() && text[text.len() - end_symbol.len() - 1] == b' ';
+                let closing_length = end_symbol.len() + usize::from(space_before_closing);
+                // The two symbols must not share characters, as in "/*/".
+                if opening_length + closing_length <= text.len() {
+                    rewritten.extend_from_slice(&content[..indent]);
+                    rewritten.extend_from_slice(&text[opening_length..text.len() - closing_length]);
+                    rewritten.extend_from_slice(&line[*text_length..]);
+                    let (opened, closed) = (opening_length as isize, closing_length as isize);
+                    if first {
+                        start = if start > line_end - closed {
+                            line_end - opened - closed
+                        } else if start > line_indent + opened {
+                            start - opened
+                        } else {
+                            start.min(line_indent)
+                        };
+                    }
+                    end = if !is_last || end > line_end {
+                        end - opened - closed
+                    } else if end > line_end - closed {
+                        line_end - opened - closed
+                    } else {
+                        end_after_removal(end, opened)
+                    };
+                    uncommented += 1;
+                    continue;
+                }
+            }
+        }
+
+        if mode == CommentMode::Uncomment {
+            rewritten.extend_from_slice(line);
+            continue;
+        }
+        rewritten.extend_from_slice(&content[..indent]);
+        let (added_before, added_after) = if wrap { (opening.len() as isize, closing.len() as isize) } else { (comment.len() as isize, 0) };
+        rewritten.extend_from_slice(if wrap { &opening } else { &comment });
+        rewritten.extend_from_slice(text);
+        if wrap {
+            rewritten.extend_from_slice(&closing);
+        }
+        rewritten.extend_from_slice(&line[*text_length..]);
+        if first && start >= line_indent {
+            start += added_before;
+        }
+        end += if !is_last || end > line_end {
+            added_before + added_after
+        } else if end >= line_indent {
+            added_before
+        } else {
+            0
+        };
+    }
+
+    CommentResult {
+        changed: rewritten != block,
+        text: rewritten,
+        selection_start: start.max(0) as usize,
+        selection_end: end.max(0) as usize,
+        uncommented,
+    }
+}
+
 // --- Date and time ---------------------------------------------------------------------
 
 /// Formats a date and time with a Windows format picture, the kind Notepad++'s
@@ -728,6 +1017,159 @@ mod tests {
         // A block inside a document keeps the start of its unfinished last line.
         assert_eq!(remove_empty_lines(b"a\n\nb\n", false, false).text, b"a\nb\n");
         assert_eq!(remove_empty_lines(b"\n\nab", false, false).text, b"ab");
+    }
+
+    fn trimmed(text: &str, leading: bool, trailing: bool) -> String {
+        String::from_utf8(trim_lines(text.as_bytes(), leading, trailing).text).unwrap()
+    }
+
+    #[test]
+    fn trimming_spaces_and_tabs() {
+        let text = "  a b  \n\tc\t\n   \nd";
+        assert_eq!(trimmed(text, true, false), "a b  \nc\t\n\nd");
+        assert_eq!(trimmed(text, false, true), "  a b\n\tc\n\nd");
+        assert_eq!(trimmed(text, true, true), "a b\nc\n\nd");
+        // Line endings are kept as they are.
+        assert_eq!(trimmed(" a \r\n b \r", true, true), "a\r\nb\r");
+        assert!(!trim_lines(b"a\nb", true, true).changed);
+    }
+
+    fn tabs(text: &str, conversion: TabConversion) -> String {
+        String::from_utf8(convert_tabs(text.as_bytes(), 4, conversion, 0, 0).text).unwrap()
+    }
+
+    #[test]
+    fn tabs_become_the_spaces_that_reach_the_same_column() {
+        assert_eq!(tabs("\tx", TabConversion::TabsToSpaces), "    x");
+        assert_eq!(tabs("ab\tx\ty", TabConversion::TabsToSpaces), "ab  x   y");
+        // A letter of two bytes is one column wide.
+        assert_eq!(tabs("å\tx", TabConversion::TabsToSpaces), "å   x");
+        assert_eq!(tabs("\ta\r\n\t\tb", TabConversion::TabsToSpaces), "    a\r\n        b");
+        assert!(!convert_tabs(b"no tabs here", 4, TabConversion::TabsToSpaces, 0, 0).changed);
+        assert_eq!(String::from_utf8(convert_tabs(b"\tx", 8, TabConversion::TabsToSpaces, 0, 0).text).unwrap(), "        x");
+    }
+
+    #[test]
+    fn spaces_become_tabs_where_they_reach_a_tab_stop() {
+        assert_eq!(tabs("    x", TabConversion::SpacesToTabsAll), "\tx");
+        assert_eq!(tabs("        x", TabConversion::SpacesToTabsAll), "\t\tx");
+        assert_eq!(tabs("  x", TabConversion::SpacesToTabsAll), "  x");
+        assert_eq!(tabs("x y", TabConversion::SpacesToTabsAll), "x y");
+        assert_eq!(tabs("ab  cd", TabConversion::SpacesToTabsAll), "ab\tcd");
+        assert_eq!(tabs("a   b", TabConversion::SpacesToTabsAll), "a\tb");
+        // Spaces in front of a tab are swallowed by it.
+        assert_eq!(tabs("  \tx", TabConversion::SpacesToTabsAll), "\tx");
+        // One space at a tab stop only becomes a tab when white space follows.
+        assert_eq!(tabs("abc d", TabConversion::SpacesToTabsAll), "abc d");
+        assert_eq!(tabs("abc  d", TabConversion::SpacesToTabsAll), "abc\t d");
+        // Everywhere in the line, or only in the white space it starts with.
+        assert_eq!(tabs("    a    b", TabConversion::SpacesToTabsAll), "\ta\t b");
+        assert_eq!(tabs("    a    b", TabConversion::SpacesToTabsLeading), "\ta    b");
+        assert_eq!(tabs("    a\n      b", TabConversion::SpacesToTabsLeading), "\ta\n\t  b");
+    }
+
+    #[test]
+    fn the_caret_follows_a_tab_conversion() {
+        // After the tab and the "x": four spaces and the "x" later.
+        let spaces = convert_tabs(b"\txy", 4, TabConversion::TabsToSpaces, 0, 2);
+        assert_eq!((spaces.text.as_slice(), spaces.caret_offset), (&b"    xy"[..], 5));
+        let back = convert_tabs(b"    xy", 4, TabConversion::SpacesToTabsAll, 0, 5);
+        assert_eq!((back.text.as_slice(), back.caret_offset), (&b"\txy"[..], 2));
+        // On another line of the block, and on a line that does not change.
+        let second = convert_tabs(b"\ta\n\tb", 4, TabConversion::TabsToSpaces, 1, 1);
+        assert_eq!(second.caret_offset, 4);
+        let untouched = convert_tabs(b"abc\n\tb", 4, TabConversion::TabsToSpaces, 0, 2);
+        assert_eq!(untouched.caret_offset, 2);
+    }
+
+    fn symbols(line: &str, start: &str, end: &str) -> CommentSymbols {
+        CommentSymbols {
+            line: line.to_owned(),
+            start: start.to_owned(),
+            end: end.to_owned(),
+            space_after_line_symbol: true,
+            at_line_start: false,
+            empty_lines_too: false,
+        }
+    }
+
+    /// Runs a comment command with everything selected; returns the text and the selection.
+    fn commented(text: &str, mode: CommentMode, symbols: &CommentSymbols, wrap: bool) -> (String, usize, usize) {
+        let outcome = comment_lines(text.as_bytes(), 0, text.len(), mode, symbols, wrap);
+        (String::from_utf8(outcome.text).unwrap(), outcome.selection_start, outcome.selection_end)
+    }
+
+    #[test]
+    fn commenting_lines_with_the_line_symbol() {
+        let cpp = symbols("//", "/*", "*/");
+        // After the indent, with a space, and not on empty lines.
+        let text = "int a;\n  int b;\n\nint c;";
+        let (once, start, end) = commented(text, CommentMode::Toggle, &cpp, false);
+        assert_eq!(once, "// int a;\n  // int b;\n\n// int c;");
+        assert_eq!((start, end), (3, once.len()));
+        // Toggling again takes the comments away, and the selection is where it was.
+        let outcome = comment_lines(once.as_bytes(), start, end, CommentMode::Toggle, &cpp, false);
+        assert_eq!((outcome.text.as_slice(), outcome.selection_start, outcome.selection_end), (text.as_bytes(), 0, text.len()));
+        assert_eq!(outcome.uncommented, 3);
+
+        // Toggle works line by line; Comment and Uncomment do one thing to all.
+        assert_eq!(commented("// a\nb", CommentMode::Toggle, &cpp, false).0, "a\n// b");
+        assert_eq!(commented("// a\nb", CommentMode::Comment, &cpp, false).0, "// // a\n// b");
+        assert_eq!(commented("// a\nb", CommentMode::Uncomment, &cpp, false).0, "a\nb");
+        // A comment without the space is one too.
+        assert_eq!(commented("//a\n//  b", CommentMode::Uncomment, &cpp, false).0, "a\n b");
+        let nothing = comment_lines(b"a\nb", 0, 3, CommentMode::Uncomment, &cpp, false);
+        assert!(!nothing.changed && nothing.uncommented == 0);
+    }
+
+    #[test]
+    fn the_selection_follows_a_comment() {
+        let cpp = symbols("//", "", "");
+        // A caret inside the text moves along with it.
+        let caret = comment_lines(b"abc", 2, 2, CommentMode::Comment, &cpp, false);
+        assert_eq!((caret.text.as_slice(), caret.selection_start, caret.selection_end), (&b"// abc"[..], 5, 5));
+        // A caret in the indent stays where it is.
+        let indent = comment_lines(b"    abc", 1, 1, CommentMode::Comment, &cpp, false);
+        assert_eq!((indent.text.as_slice(), indent.selection_start, indent.selection_end), (&b"    // abc"[..], 1, 1));
+        // A caret inside the symbol that goes away lands where the text now starts.
+        let inside = comment_lines(b"  // abc", 3, 3, CommentMode::Uncomment, &cpp, false);
+        assert_eq!((inside.text.as_slice(), inside.selection_start, inside.selection_end), (&b"  abc"[..], 2, 2));
+        // The end of a selection that lies past the block, on the next line, moves by all that was added.
+        let lines = comment_lines(b"a\nb", 0, 4, CommentMode::Comment, &cpp, false);
+        assert_eq!((lines.text.as_slice(), lines.selection_start, lines.selection_end), (&b"// a\n// b"[..], 3, 10));
+    }
+
+    #[test]
+    fn symbols_are_matched_whatever_their_case() {
+        let batch = symbols("REM", "", "");
+        assert_eq!(commented("echo hi", CommentMode::Comment, &batch, false).0, "REM echo hi");
+        assert_eq!(commented("rem echo hi\nRem two", CommentMode::Uncomment, &batch, false).0, "echo hi\ntwo");
+    }
+
+    #[test]
+    fn commenting_lines_with_start_and_end_symbols() {
+        let html = symbols("", "<!--", "-->");
+        let (once, start, end) = commented("<p>a</p>\n  <br>", CommentMode::Toggle, &html, true);
+        assert_eq!(once, "<!-- <p>a</p> -->\n  <!-- <br> -->");
+        assert_eq!((start, end), (5, once.len() - 4));
+        let outcome = comment_lines(once.as_bytes(), start, end, CommentMode::Toggle, &html, true);
+        assert_eq!((outcome.text.as_slice(), outcome.selection_start, outcome.selection_end), (&b"<p>a</p>\n  <br>"[..], 0, 15));
+        // Without the spaces, and symbols that would share characters are no comment.
+        assert_eq!(commented("<!--x-->", CommentMode::Uncomment, &html, true).0, "x");
+        let css = symbols("", "/*", "*/");
+        assert_eq!(commented("/**/", CommentMode::Uncomment, &css, true).0, "");
+        assert!(!comment_lines(b"/*/", 0, 3, CommentMode::Uncomment, &css, true).changed);
+    }
+
+    #[test]
+    fn languages_with_their_own_comment_rules() {
+        // Baan C: in the first column, no space, and on empty lines too.
+        let baan = CommentSymbols { space_after_line_symbol: false, at_line_start: true, empty_lines_too: true, ..symbols("|", "", "") };
+        assert_eq!(commented("  x\n\ny", CommentMode::Comment, &baan, false).0, "|  x\n|\n|y");
+        assert_eq!(commented("|  x\n|\n|y", CommentMode::Uncomment, &baan, false).0, "  x\n\ny");
+        // Fortran 77: in the first column.
+        let fortran = CommentSymbols { at_line_start: true, ..symbols("C", "", "") };
+        assert_eq!(commented("      X = 1", CommentMode::Comment, &fortran, false).0, "C       X = 1");
     }
 
     #[test]

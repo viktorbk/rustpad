@@ -5,7 +5,7 @@
 //! by the Language menu command that selects it; "None (Normal Text)" stands
 //! for a document without a language.
 
-use crate::ffi::{KeywordList, LanguageSetup, LexerProperty, TextStyle};
+use crate::ffi::{CommentSymbols, KeywordList, LanguageSetup, LexerProperty, TextStyle};
 use crate::language_data::{LANGUAGES, NORMAL_TEXT_DESCRIPTION};
 use crate::menu_data::id;
 
@@ -27,6 +27,12 @@ pub struct LanguageDef {
     /// The characters that make up a word, where the language has its own
     /// idea of that; otherwise empty.
     pub word_chars: &'static str,
+    /// What starts a comment that runs to the end of the line, and what
+    /// starts and ends one that can stop anywhere; empty where the language
+    /// has no such comment.
+    pub comment_line: &'static str,
+    pub comment_start: &'static str,
+    pub comment_end: &'static str,
     pub styles: &'static [StyleDef],
 }
 
@@ -87,6 +93,25 @@ pub fn language_for_file(name: &str) -> u32 {
 /// Whether the command stands for a language that can be chosen.
 pub fn is_language(command: u32) -> bool {
     find(command).is_some()
+}
+
+/// What Edit > Comment/Uncomment works with in a language. Normal text, and a
+/// language without comments, has none of the symbols.
+pub fn language_comments(command: u32) -> CommentSymbols {
+    let language = find(command);
+    let name = language.map_or("", |language| language.name);
+    // Two languages have rules of their own in Notepad++: Baan C comments
+    // start at the line's first column, without a space after the symbol, and
+    // on empty lines too; Fortran 77's start at the first column.
+    let baan = name == "baanc";
+    CommentSymbols {
+        line: language.map_or("", |language| language.comment_line).to_owned(),
+        start: language.map_or("", |language| language.comment_start).to_owned(),
+        end: language.map_or("", |language| language.comment_end).to_owned(),
+        space_after_line_symbol: !baan,
+        at_line_start: baan || name == "fortran77",
+        empty_lines_too: baan,
+    }
 }
 
 /// What the status bar calls a document in this language.
@@ -261,6 +286,28 @@ mod tests {
         assert!(html.styles.iter().any(|style| style.eol_filled));
         assert_eq!(language_setup(id::IDM_LANG_PHP).lexer, "hypertext");
         assert_eq!(language_setup(id::IDM_LANG_XML).lexer, "xml");
+    }
+
+    #[test]
+    fn comment_symbols_of_languages() {
+        let symbols = |command: u32| {
+            let comments = language_comments(command);
+            (comments.line, comments.start, comments.end)
+        };
+        let owned = |line: &str, start: &str, end: &str| (line.to_owned(), start.to_owned(), end.to_owned());
+        assert_eq!(symbols(id::IDM_LANG_CPP), owned("//", "/*", "*/"));
+        assert_eq!(symbols(id::IDM_LANG_SQL), owned("--", "/*", "*/"));
+        assert_eq!(symbols(id::IDM_LANG_PYTHON), owned("#", "", ""));
+        assert_eq!(symbols(id::IDM_LANG_HTML), owned("", "<!--", "-->"));
+        assert_eq!(symbols(id::IDM_LANG_BATCH), owned("REM", "", ""));
+        assert_eq!(symbols(NORMAL_TEXT), owned("", "", ""));
+
+        let usual = language_comments(id::IDM_LANG_CPP);
+        assert!(usual.space_after_line_symbol && !usual.at_line_start && !usual.empty_lines_too);
+        let baan = language_comments(id::IDM_LANG_BAANC);
+        assert!(!baan.space_after_line_symbol && baan.at_line_start && baan.empty_lines_too);
+        let fortran = language_comments(id::IDM_LANG_FORTRAN_77);
+        assert!(fortran.space_after_line_symbol && fortran.at_line_start && !fortran.empty_lines_too);
     }
 
     #[test]
