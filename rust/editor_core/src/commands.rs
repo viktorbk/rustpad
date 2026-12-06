@@ -41,8 +41,14 @@ const HIDDEN: &[u32] = &[
     id::IDM_CONFUPDATERPROXY,
 ];
 
-/// Notepad++ names itself here ("About Notepad++"); so does this app.
-const LABELS: &[(u32, &str)] = &[(id::IDM_ABOUT, "About RustPad++")];
+/// Notepad++ names itself here ("About Notepad++"); so does this app. Its
+/// "Debug Info..." describes a Windows installation, so that line shows this
+/// app's version instead: the crate's, which `tools/publish.ps1` raises for
+/// every published build.
+const LABELS: &[(u32, &str)] = &[
+    (id::IDM_ABOUT, "About RustPad++"),
+    (id::IDM_DEBUGINFO, concat!("Version ", env!("CARGO_PKG_VERSION"))),
+];
 
 /// The browser keeps Ctrl+N, Ctrl+W, Ctrl+Shift+W and Ctrl+Page up/down for
 /// its own windows and tabs, so these commands get keys a page can receive.
@@ -213,6 +219,16 @@ mod tests {
         let entries = menu_entries();
         assert!(HIDDEN.iter().all(|hidden| entries.iter().all(|entry| entry.id != *hidden)));
         assert_eq!(command(id::IDM_ABOUT).label, format!("About {}", crate::APP_NAME));
+    }
+
+    #[test]
+    fn the_version_takes_the_place_of_debug_info() {
+        let label = command(id::IDM_DEBUGINFO).label;
+        let version = label.strip_prefix("Version ").expect("the label starts with \"Version \"");
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+        // Three numbers: tools/publish.ps1 raises the last one.
+        let parts: Vec<&str> = version.split('.').collect();
+        assert!(parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok()), "{version}");
     }
 
     #[test]

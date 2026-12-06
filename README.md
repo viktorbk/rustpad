@@ -40,7 +40,9 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   Comment/Uncomment, EOL Conversion and Blank Operations; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
   the Language menu; Macro > Start Recording, Stop Recording, Playback and Run
-  a Macro Multiple Times; the Window document list; ? > About.
+  a Macro Multiple Times; the Window document list; ? > About. Where
+  Notepad++ has ? > Debug Info, the menu shows the app's version (see
+  [Publishing](#publishing)).
 - Each tab is a Scintilla document shown in the one editor widget
   (`DocumentManager`); caret, selection, scroll position and undo history are
   kept per document. New documents are named "new N" with the lowest free
@@ -261,14 +263,25 @@ the `contabogit` server serves `/opt/rustpad` (site block in
 `deploy/Caddyfile.block`). There is no backend.
 
 ```powershell
-tools\build-wasm.ps1 -Toolchain D:\prjs\wasm\toolchain -NoTestHooks -BuildDir build\publish
-bash deploy/deploy.sh      # in Git Bash: compresses the files and uploads them
+tools\publish.ps1 -Toolchain D:\prjs\wasm\toolchain
 ```
 
+Every published build has its own version number, which the app shows as
+"Version x.y.z" in the ? menu and the site as
+<https://rustpad.myrust.app/version.txt>. It is the version of the Rust core in
+`rust\editor_core\Cargo.toml`. `publish.ps1` raises its last number by one,
+builds the app without the test hooks into `build\publish`, uploads it with
+`deploy/deploy.sh` and then commits the new number as "Version x.y.z"; push
+that commit afterwards. It publishes committed work only, and stops when
+tracked files have uncommitted changes. `-KeepVersion` publishes under the
+number the source has, for one that was set by hand (a new first or second
+number).
+
 The publishing build has its own folder, so the development build in
-`build\wasm`, which has the test hooks, stays as it is. `deploy.sh` stores
-Brotli and gzip copies next to the files and Caddy hands those out, which
-brings the 19 MB WebAssembly file down to a download of about 5 MB.
+`build\wasm`, which has the test hooks, stays as it is. `deploy.sh` refuses a
+build whose version is online already. It stores Brotli and gzip copies next
+to the files and Caddy hands those out, which brings the 19 MB WebAssembly
+file down to a download of about 5 MB.
 
 The source is kept in the bare repository `contabogit:/srv/git/rustpad.git`.
 Pushing there does not deploy anything: the app cannot be built on the server.

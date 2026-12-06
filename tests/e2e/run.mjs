@@ -786,6 +786,13 @@ async function main() {
         check('Zoom In and Restore Default Zoom change the text size', zoomedIn === 1 && (await sci('SCI_GETZOOM')) === 0, String(zoomedIn));
 
         await clickOn('menu:?');
+        // Where Notepad++ has "Debug Info...", the menu shows the version of the build.
+        const helpItems = await popupItems();
+        const versionLine = await command('IDM_DEBUGINFO');
+        check('the ? menu shows the version, as a line that cannot be chosen',
+            /^Version \d+\.\d+\.\d+$/.test(versionLine.text) && helpItems.includes(versionLine.text) && versionLine.enabled === false,
+            `${JSON.stringify(helpItems)} ${JSON.stringify(versionLine)}`);
+        await screenshot('10-help-menu');
         await clickOn(`item:${CMD.IDM_ABOUT}`);
         check('? > About opens a dialog', (await until(async () => (await rect('dialogbutton:OK')) !== null)) === true);
         await screenshot('10-about');
