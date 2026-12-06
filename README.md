@@ -302,8 +302,16 @@ build whose version is online already. It stores Brotli and gzip copies next
 to the files and Caddy hands those out, which brings the 19 MB WebAssembly
 file down to a download of about 5 MB.
 
-The source is kept in the bare repository `contabogit:/srv/git/rustpad.git`.
-Pushing there does not deploy anything: the app cannot be built on the server.
+The source is public at <https://github.com/viktorbk/rustpad> and is also kept
+in the bare repository `contabogit:/srv/git/rustpad.git` (the remote `origin`).
+Push to both after a commit:
+
+```powershell
+git push origin wasm
+git push-github wasm       # a repo alias: pushes to the remote "github" with its deploy key
+```
+
+Pushing does not deploy anything: the app cannot be built on either server.
 
 ## Licensing
 

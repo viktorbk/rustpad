@@ -80,6 +80,6 @@ try {
 if (-not $KeepVersion) {
     git -C $repo commit --quiet -m "Version $version" -- $manifest $lockFile
     if ($LASTEXITCODE -ne 0) { throw "Version $version is online, but committing the new number failed" }
-    Write-Host "Committed as `"Version $version`"; push it with: git push"
+    Write-Host "Committed as `"Version $version`"; push it with: git push origin wasm; git push-github wasm"
 }
 Write-Host "Published version $version"
