@@ -2,7 +2,7 @@
 name = "editor_core"
 # The app's version, shown in the ? menu. tools\publish.ps1 raises the last
 # number for every published build; do not change it for anything else.
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 publish = false
 description = "Editor logic that sits behind the Qt user interface"
