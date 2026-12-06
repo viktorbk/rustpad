@@ -7,6 +7,7 @@
 class Commands;
 class DocumentManager;
 class DocumentTabBar;
+class EditCommands;
 class EditorStatusBar;
 class EditorWidget;
 class FileController;
@@ -52,6 +53,7 @@ private:
     DocumentTabBar *m_tabBar = nullptr;
     DocumentManager *m_documents = nullptr;
     FileController *m_files = nullptr;
+    EditCommands *m_editCommands = nullptr;
     QToolButton *m_newButton = nullptr;
     QToolButton *m_listButton = nullptr;
     QToolButton *m_closeButton = nullptr;

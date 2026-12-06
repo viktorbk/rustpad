@@ -35,13 +35,30 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
 - A command is greyed out until `MainWindow::registerCommands` gives it a
   handler. Working so far: File > New, Open, Reload from Disk, Save, Save As,
   Save a Copy As, Save All, Rename, Close, Close All and Close Multiple
-  Documents; Edit > Undo, Redo, Cut, Copy, Paste, Delete, Select All; View >
+  Documents; Edit > Undo, Redo, Cut, Copy, Paste, Delete, Select All, Insert,
+  Copy to Clipboard, Indent, Convert Case to and Line Operations; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
-  the Window document list; ? > About.
+  the Language menu; the Window document list; ? > About.
 - Each tab is a Scintilla document shown in the one editor widget
   (`DocumentManager`); caret, selection, scroll position and undo history are
   kept per document. New documents are named "new N" with the lowest free
   number (`documents.rs`).
+
+Edit commands (`EditCommands`, `text_ops.rs`):
+
+- Convert Case to, the sorts and the other Line Operations follow Notepad++'s
+  own code, quirks included: which text a command takes (the selection, the
+  selected lines or the whole document), what counts as a word or a number,
+  and that the empty last line of a document is sorted along with the rest.
+  The text work is in the Rust core; `EditCommands` picks the text and puts
+  the selection back.
+- Sort Lines In Locale Order asks the browser (`Intl.Collator`), which knows
+  the user's language; so do Insert > Date Time (short) and (long). Date Time
+  (customized) uses Notepad++'s default format, `yyyy-MM-dd HH:mm:ss`, until
+  there are settings to change it.
+- Copy to Clipboard copies names. A browser tells a page the name of a file
+  and never its folder, so "Full File path" is the name too, and Copy Current
+  Dir. Path stays greyed out.
 
 Files (`FileController`, `WasmFiles`):
 

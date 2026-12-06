@@ -25,6 +25,8 @@ qt_add_executable(editor
     src/DocumentManager.h
     src/DocumentTabBar.cpp
     src/DocumentTabBar.h
+    src/EditCommands.cpp
+    src/EditCommands.h
     src/EditorStatus.cpp
     src/EditorStatus.h
     src/EditorStatusBar.cpp

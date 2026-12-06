@@ -11,6 +11,7 @@ mod language_data;
 mod languages;
 mod menu_data;
 mod status_bar;
+mod text_ops;
 
 use commands::{menu_entries, toolbar_entries};
 use detect::{detect_language, language_from_first_line};
@@ -18,6 +19,9 @@ use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
 use languages::{language_commands, language_description, language_for_file, language_setup};
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
+use text_ops::{
+    convert_case, format_date_time, remove_consecutive_duplicate_lines, remove_duplicate_lines, remove_empty_lines, sort_lines,
+};
 
 /// The app's name, as shown in the page title, the ? menu and the About dialog.
 pub const APP_NAME: &str = "RustPad++";
@@ -144,6 +148,43 @@ mod ffi {
         title: String,
     }
 
+    /// The choices of Edit > Convert Case to.
+    #[derive(Debug, PartialEq, Eq)]
+    enum TextCase {
+        Upper,
+        Lower,
+        /// Every word capitalised and the rest made small.
+        ProperForce,
+        /// Every word capitalised, capitals elsewhere left alone.
+        ProperBlend,
+        SentenceForce,
+        SentenceBlend,
+        Invert,
+        Random,
+    }
+
+    /// The orders of Edit > Line Operations > Sort Lines ...
+    #[derive(Debug, PartialEq, Eq)]
+    enum LineSort {
+        Lexicographic,
+        LexicographicIgnoringCase,
+        Integer,
+        DecimalComma,
+        DecimalDot,
+        Length,
+        Reverse,
+        Random,
+    }
+
+    /// What a line operation made of the text it was given.
+    struct LinesResult {
+        text: Vec<u8>,
+        changed: bool,
+        /// A sort by number met a line that is no number: its index among the
+        /// lines given, otherwise -1. The text is then as it was.
+        failed_line: i64,
+    }
+
     /// Words for one of a lexer's keyword lists.
     struct KeywordList {
         index: u8,
@@ -239,6 +280,35 @@ mod ffi {
         /// Notepad++'s rules for a file whose name does not tell its
         /// language: a `#!` line, or the way an XML, HTML or PHP file starts.
         fn language_from_first_line(text: &[u8]) -> u32;
+
+        /// Converts the case of UTF-8 text. `seed` drives the random case.
+        fn convert_case(text: &[u8], case_: TextCase, seed: u64) -> Vec<u8>;
+
+        /// Sorts a block of whole lines; see `text_ops.rs` for the arguments.
+        #[allow(clippy::too_many_arguments)]
+        fn sort_lines(
+            text: &[u8],
+            eol: &str,
+            entire_document: bool,
+            sort: LineSort,
+            descending: bool,
+            from_column: usize,
+            to_column: usize,
+            seed: u64,
+        ) -> LinesResult;
+
+        /// Removes lines that occurred before in a block of whole lines.
+        fn remove_duplicate_lines(text: &[u8], eol: &str, entire_document: bool) -> LinesResult;
+
+        /// Removes lines that repeat the line before them.
+        fn remove_consecutive_duplicate_lines(text: &[u8], ends_document: bool) -> LinesResult;
+
+        /// Removes empty lines, and with `blank_too` lines of spaces and tabs.
+        fn remove_empty_lines(text: &[u8], blank_too: bool, ends_document: bool) -> LinesResult;
+
+        /// Formats a date and time with a Windows picture such as
+        /// "yyyy-MM-dd HH:mm:ss".
+        fn format_date_time(picture: &str, year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> String;
 
         /// Detects a file's encoding and line endings and converts it to UTF-8.
         fn decode_file(bytes: &[u8]) -> DecodedFile;

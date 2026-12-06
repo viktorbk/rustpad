@@ -796,6 +796,207 @@ async function main() {
         await input.type('ok');
         check('typing works right after closing the About dialog', (await text()) === 'ok', JSON.stringify(await text()));
 
+        // Edit > Convert Case to, Line Operations, Indent, Insert, Copy to Clipboard ------------
+        // Text in these checks is written with "\n" and compared with the document's line ending.
+        const withEol = (content) => content.split('\n').join(eol);
+        const setText = async (content) => {
+            await undoAll();
+            await reset();
+            await input.type(content);
+        };
+        const becomes = async (expected) => {
+            const matched = await until(async () => (await text()) === withEol(expected));
+            return [matched === true, JSON.stringify(await text())];
+        };
+
+        await setText('hello WORLD');
+        check('the case commands are greyed out without a selection', (await enabled('IDM_EDIT_UPPERCASE', 'IDM_EDIT_RANDOMCASE')).every((on) => !on));
+        await input.press('a', { ctrl: true });
+        check('and offered with one', (await until(async () => (await command('IDM_EDIT_UPPERCASE')).enabled)) === true);
+        const upperKeyCancelled = await browserDefaultCancelled('u', { ctrl: true, shift: true });
+        check('Ctrl+Shift+U makes the selection upper case and keeps it selected',
+            (await text()) === 'HELLO WORLD' && same(await selection(), [0, 11]) && upperKeyCancelled === true,
+            `${JSON.stringify(await text())} ${await selection()} cancelled ${upperKeyCancelled}`);
+        const lowerKeyCancelled = await browserDefaultCancelled('u', { ctrl: true });
+        check('Ctrl+U makes it lower case, and does not open the browser\'s page source',
+            (await text()) === 'hello world' && lowerKeyCancelled === true, `${JSON.stringify(await text())} cancelled ${lowerKeyCancelled}`);
+        await trigger('IDM_EDIT_PROPERCASE_FORCE');
+        const properCase = await text();
+        await trigger('IDM_EDIT_INVERTCASE');
+        const invertedCase = await text();
+        await trigger('IDM_EDIT_SENTENCECASE_FORCE');
+        const sentenceCase = await text();
+        await trigger('IDM_EDIT_RANDOMCASE');
+        check('Proper Case, iNVERT cASE, Sentence case and ranDOm CasE',
+            same([properCase, invertedCase, sentenceCase], ['Hello World', 'hELLO wORLD', 'Hello world']) && (await text()).toLowerCase() === 'hello world',
+            JSON.stringify([properCase, invertedCase, sentenceCase, await text()]));
+        await setText('blåbær og rømme');
+        await input.press('a', { ctrl: true });
+        await trigger('IDM_EDIT_UPPERCASE');
+        const upperNorwegian = await text();
+        await input.press('z', { ctrl: true });
+        check('letters outside ASCII are converted too, and one Undo takes a conversion back',
+            upperNorwegian === 'BLÅBÆR OG RØMME' && (await text()) === 'blåbær og rømme', `${upperNorwegian} / ${await text()}`);
+
+        // Line operations work on the whole document when nothing is selected.
+        await setText('pear\napple\nBanana\napple');
+        await trigger('IDM_EDIT_SORTLINES_LEXICOGRAPHIC_ASCENDING');
+        check('Sort Lines Lexicographically Ascending', ...await becomes('Banana\napple\napple\npear'));
+        await trigger('IDM_EDIT_REMOVE_ANY_DUP_LINES');
+        check('Remove Duplicate Lines', ...await becomes('Banana\napple\npear'));
+        await trigger('IDM_EDIT_SORTLINES_LEXICO_CASE_INSENS_ASCENDING');
+        check('Sort Lines Lex. Ascending Ignoring Case', ...await becomes('apple\nBanana\npear'));
+        await trigger('IDM_EDIT_SORTLINES_LEXICOGRAPHIC_DESCENDING');
+        check('Sort Lines Lexicographically Descending', ...await becomes('pear\napple\nBanana'));
+        await trigger('IDM_EDIT_SORTLINES_REVERSE_ORDER');
+        check('Reverse Line Order', ...await becomes('Banana\napple\npear'));
+        await trigger('IDM_EDIT_SORTLINES_LENGTH_DESCENDING');
+        check('Sort Lines By Length Descending', ...await becomes('Banana\napple\npear'));
+        // That sort changed nothing, so the step before it is the one Undo takes back.
+        await input.press('z', { ctrl: true });
+        check('a line operation is one step for Undo, and one that changes nothing is none', ...await becomes('pear\napple\nBanana'));
+
+        await setText('10\n9\n-3\n100');
+        await trigger('IDM_EDIT_SORTLINES_INTEGER_ASCENDING');
+        check('Sort Lines As Integers Ascending', ...await becomes('-3\n9\n10\n100'));
+        await setText('1,5\n0,25\n-2');
+        await trigger('IDM_EDIT_SORTLINES_DECIMALCOMMA_DESCENDING');
+        check('Sort Lines As Decimals (Comma) Descending', ...await becomes('1,5\n0,25\n-2'));
+        await trigger('IDM_EDIT_SORTLINES_DECIMALCOMMA_ASCENDING');
+        check('Sort Lines As Decimals (Comma) Ascending', ...await becomes('-2\n0,25\n1,5'));
+        await setText('2\n-x\n1');
+        await trigger('IDM_EDIT_SORTLINES_DECIMALDOT_ASCENDING');
+        const sortingError = await until(async () => (await rect('dialogbutton:OK')) !== null);
+        await screenshot('18-sorting-error');
+        await clickOn('dialogbutton:OK');
+        await until(async () => (await rect('dialogbutton:OK')) === null);
+        check('a line that is no number stops a numeric sort with a message, and nothing is changed',
+            Boolean(sortingError) && (await text()) === withEol('2\n-x\n1'), JSON.stringify(await text()));
+        const shuffleMe = Array.from({ length: 12 }, (unused, index) => String(index + 1)).join('\n');
+        await setText(shuffleMe);
+        await trigger('IDM_EDIT_SORTLINES_RANDOMLY');
+        const shuffled = await text();
+        await trigger('IDM_EDIT_SORTLINES_INTEGER_ASCENDING');
+        check('Randomize Line Order shuffles the lines and loses none', shuffled !== withEol(shuffleMe) && (await text()) === withEol(shuffleMe), JSON.stringify(shuffled));
+
+        // The order of the user's language, as the browser knows it.
+        const localeLines = ['b', 'Å', 'a', 'item 10', 'item 9', 'B'];
+        const localeSorted = await session.evaluate(`${JSON.stringify(localeLines)}.sort(new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' }).compare)`);
+        await setText(localeLines.join('\n'));
+        await trigger('IDM_EDIT_SORTLINES_LOCALE_ASCENDING');
+        check('Sort Lines In Locale Order Ascending', ...await becomes(localeSorted.join('\n')));
+        await trigger('IDM_EDIT_SORTLINES_LOCALE_DESCENDING');
+        const localeDescending = (await text()).split(eol);
+        check('Sort Lines In Locale Order Descending',
+            same(localeDescending.filter((line) => line.toLowerCase() !== 'b'), localeSorted.filter((line) => line.toLowerCase() !== 'b').reverse())
+            && localeDescending.length === localeLines.length, JSON.stringify(localeDescending));
+
+        // With lines selected, only those are sorted, and they stay selected.
+        await setText('c\nb\na\nz\ny');
+        await input.press('Home', { ctrl: true });
+        for (let step = 0; step < 3; step++) await input.press('ArrowDown', { shift: true });
+        await trigger('IDM_EDIT_SORTLINES_LEXICOGRAPHIC_ASCENDING');
+        check('with lines selected only those are sorted, and they stay selected',
+            (await text()) === withEol('a\nb\nc\nz\ny') && same(await selection(), [0, withEol('a\nb\nc').length]),
+            `${JSON.stringify(await text())} ${await selection()}`);
+
+        await setText('a\na\nb\na\na');
+        await trigger('IDM_EDIT_REMOVE_CONSECUTIVE_DUP_LINES');
+        check('Remove Consecutive Duplicate Lines', ...await becomes('a\nb\na'));
+        await setText('a\n\nb\n  \nc\n');
+        await trigger('IDM_EDIT_REMOVEEMPTYLINES');
+        check('Remove Empty Lines', ...await becomes('a\nb\n  \nc'));
+        await trigger('IDM_EDIT_REMOVEEMPTYLINESWITHBLANK');
+        check('Remove Empty Lines (Containing Blank characters)', ...await becomes('a\nb\nc'));
+
+        await setText('one\ntwo');
+        await input.press('Home', { ctrl: true });
+        await trigger('IDM_EDIT_DUP_LINE');
+        check('Duplicate Current Line', ...await becomes('one\none\ntwo'));
+        await input.press('Home', { ctrl: true });
+        const moveDownCancelled = await browserDefaultCancelled('ArrowDown', { ctrl: true, shift: true });
+        await input.press('ArrowDown', { ctrl: true, shift: true });
+        check('Ctrl+Shift+Down moves the current line down', (await text()) === withEol('one\ntwo\none') && moveDownCancelled === true, JSON.stringify(await text()));
+        await trigger('IDM_EDIT_LINE_UP');
+        check('Move Up Current Line', ...await becomes('one\none\ntwo'));
+
+        await setText('one\ntwo');
+        await input.press('Enter', { ctrl: true, alt: true });
+        await input.type('above');
+        check('Ctrl+Alt+Enter opens an empty line above the caret\'s line, with the caret on it', ...await becomes('one\nabove\ntwo'));
+        await input.press('Home', { ctrl: true });
+        await trigger('IDM_EDIT_BLANKLINEBELOWCURRENT');
+        await input.type('below');
+        check('Insert Blank Line Below Current', ...await becomes('one\nbelow\nabove\ntwo'));
+
+        await input.press('a', { ctrl: true });
+        const joinKeyCancelled = await browserDefaultCancelled('j', { ctrl: true });
+        check('Ctrl+J joins the selected lines, and does not open the browser\'s downloads',
+            (await text()) === 'one below above two' && joinKeyCancelled === true, `${JSON.stringify(await text())} cancelled ${joinKeyCancelled}`);
+        const longLine = 'word '.repeat(70).trim();
+        await setText(longLine);
+        await input.press('a', { ctrl: true });
+        await input.press('i', { ctrl: true });
+        const splitText = await text();
+        check('Ctrl+I splits a line that is wider than the window at word boundaries',
+            (await sci('SCI_GETLINECOUNT')) > 1 && splitText.split(eol).join('') === longLine, `${await sci('SCI_GETLINECOUNT')} lines`);
+
+        await setText('abc');
+        await trigger('IDM_EDIT_INS_TAB');
+        const indented = [await text(), await caret()];
+        await trigger('IDM_EDIT_RMV_TAB');
+        check('Increase and Decrease Line Indent change the line\'s indent and take the caret along',
+            same(indented, ['\tabc', 4]) && (await text()) === 'abc' && (await caret()) === 3, `${JSON.stringify(indented)} then ${JSON.stringify(await text())} ${await caret()}`);
+        await setText('a\nb');
+        await input.press('a', { ctrl: true });
+        await trigger('IDM_EDIT_INS_TAB');
+        check('with several lines selected each of them is indented', ...await becomes('\ta\n\tb'));
+
+        // The date and time come from the browser, in the user's own format.
+        const localDateTimes = (longDate) => session.evaluate(`(() => {
+            const text = (at) => (at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + ' '
+                + (${longDate} ? at.toLocaleDateString(undefined, { dateStyle: 'full' }) : at.toLocaleDateString())).replace(/[\\u00A0\\u202F]/g, ' ');
+            return [text(new Date(Date.now() - 60000)), text(new Date()), text(new Date(Date.now() + 60000))];
+        })()`);
+        await setText('');
+        await trigger('IDM_EDIT_INSERT_DATETIME_SHORT');
+        const shortDateTime = await text();
+        check('Insert > Date Time (short) types the time and the date as this system writes them',
+            (await localDateTimes(false)).includes(shortDateTime) && /\d/.test(shortDateTime), JSON.stringify(shortDateTime));
+        await setText('');
+        await trigger('IDM_EDIT_INSERT_DATETIME_LONG');
+        const longDateTime = await text();
+        check('Insert > Date Time (long) writes the date in words',
+            (await localDateTimes(true)).includes(longDateTime) && longDateTime.length > shortDateTime.length, JSON.stringify(longDateTime));
+        await setText('at ');
+        await trigger('IDM_EDIT_INSERT_DATETIME_CUSTOMIZED');
+        const customDateTime = (await text()).slice(3);
+        const customMoment = new Date(customDateTime.replace(' ', 'T'));
+        check('Insert > Date Time (customized) types the date and time as yyyy-MM-dd HH:mm:ss at the caret',
+            /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(customDateTime) && Math.abs(Date.now() - customMoment.getTime()) < 120000,
+            JSON.stringify(await text()));
+
+        if (clipboardTests) {
+            const clipboardText = () => session.evaluate('navigator.clipboard.readText()');
+            const copyThroughMenu = async (name) => {
+                await session.evaluate("navigator.clipboard.writeText('')");
+                await clickOn('menu:Edit');
+                await clickOn('submenu:Copy to Clipboard');
+                await clickOn(`item:${CMD[name]}`);
+                return until(async () => (await clipboardText()) || null);
+            };
+            await trigger('IDM_FILE_NEW');
+            const copiedName = await copyThroughMenu('IDM_EDIT_FILENAMETOCLIP');
+            const copiedNames = await copyThroughMenu('IDM_EDIT_COPY_ALL_NAMES');
+            check('Copy to Clipboard copies the current tab\'s name, and the names of all tabs one to a line',
+                copiedName === 'new 2' && copiedNames === 'new 1\r\nnew 2\r\n', JSON.stringify([copiedName, copiedNames]));
+            check('Copy Current Dir. Path stays greyed out: a browser does not tell where a file is',
+                (await command('IDM_EDIT_CURRENTDIRTOCLIP')).enabled === false);
+            await trigger('IDM_FILE_CLOSE');
+            await until(async () => (await titles()).length === 1);
+        }
+        await setText('ok');
+
         // Many tabs ------------------------------------------------------------------
         for (let extra = 0; extra < 30; extra++) await session.evaluate(`editorTest.trigger(${CMD.IDM_FILE_NEW})`);
         await sleep(400);

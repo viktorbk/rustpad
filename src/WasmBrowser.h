@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QByteArray>
+#include <QList>
 #include <QString>
 
+#include <array>
 #include <functional>
 
 class QCoreApplication;
@@ -38,6 +41,19 @@ void readClipboardText(std::function<void(const QString &)> callback);
 
 // Sets the title shown on the browser tab.
 void setPageTitle(const QString &title);
+
+// The time now with the date, as the user's system writes them: "5:42 AM
+// 12/6/2026", or with the date in words when `longDate` is set. This is what
+// Notepad++ gets from Windows for Edit > Insert > Date Time.
+QString localDateTime(bool longDate);
+
+// Year, month, day, hour, minute and second of the local time now.
+std::array<int, 6> localNow();
+
+// The order `keys` come in when sorted the way the user's language sorts
+// text, ignoring case and reading digits as numbers: the indexes of the keys,
+// first to last. Keys that sort alike keep their order.
+QList<int> localeSortOrder(const QList<QByteArray> &keys, bool descending);
 
 // Name of the system the browser runs on, as the browser reports it, for
 // example "Windows", "Win32", "macOS" or "Linux x86_64". May be empty.

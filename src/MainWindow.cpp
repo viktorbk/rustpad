@@ -3,6 +3,7 @@
 #include "Commands.h"
 #include "DocumentManager.h"
 #include "DocumentTabBar.h"
+#include "EditCommands.h"
 #include "EditorStatus.h"
 #include "EditorStatusBar.h"
 #include "EditorWidget.h"
@@ -180,6 +181,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_tabBar, &DocumentTabBar::closeRequested, this, [this](int tabIndex) { m_files->requestCloseTab(tabIndex); });
     connect(m_tabBar, &DocumentTabBar::newTabRequested, this, [this] { m_documents->newDocument(); });
     registerCommands();
+    m_editCommands = new EditCommands(
+            m_editor, m_documents, m_commands, [this](const QString &title, const QString &text) { showNotice(title, text); }, this);
 
     // Scintilla reports changes of content, caret or selection here, and also
     // every scroll step, which changes nothing the bars show.
@@ -467,6 +470,7 @@ void MainWindow::refreshCommandStates()
     m_commands->setEnabled(cmd::IDM_EDIT_CUT, hasSelection);
     m_commands->setEnabled(cmd::IDM_EDIT_COPY, hasSelection);
     m_commands->setEnabled(cmd::IDM_EDIT_DELETE, hasSelection);
+    m_editCommands->refreshStates();
 
     // Like Notepad++, Save is only offered for a document with changes.
     const int currentId = m_documents->currentId();

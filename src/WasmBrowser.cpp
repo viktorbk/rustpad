@@ -55,6 +55,33 @@ EM_JS(void, editor_set_page_title, (const char *title), {
     document.title = UTF8ToString(title);
 });
 
+// The browser formats dates and times for the user's language and region the
+// way Windows does for Notepad++. Newer browsers put a narrow no-break space
+// before AM and PM; a plain space is what belongs in a text file.
+EM_JS(char *, editor_local_date_time, (int longDate), {
+    const now = new Date();
+    const time = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const date = longDate ? now.toLocaleDateString(undefined, { dateStyle: "full" }) : now.toLocaleDateString();
+    const plainSpaces = (text) => text.split(String.fromCharCode(0x202F)).join(" ").split(String.fromCharCode(0xA0)).join(" ");
+    return stringToNewUTF8(plainSpaces(time + " " + date));
+});
+
+EM_JS(void, editor_local_now, (int *fields), {
+    const now = new Date();
+    HEAP32.set([now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()], fields >> 2);
+});
+
+// `keys` holds `count` keys separated by line feeds; `order` receives their
+// indexes in sorted order.
+EM_JS(void, editor_locale_sort_order, (const char *keys, int count, int descending, int *order), {
+    const list = UTF8ToString(keys).split(String.fromCharCode(10));
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "accent" });
+    const key = (index) => list[index] || "";
+    const indexes = Array.from({ length: count }, (unused, index) => index);
+    indexes.sort((a, b) => (descending ? collator.compare(key(b), key(a)) : collator.compare(key(a), key(b))));
+    HEAP32.set(indexes, order >> 2);
+});
+
 // Chromium names the system in userAgentData ("Windows", "macOS", "Linux");
 // the other browsers only have the older navigator.platform ("Win32",
 // "MacIntel", "Linux x86_64"). The caller frees the returned string.
@@ -130,6 +157,29 @@ void readClipboardText(std::function<void(const QString &)> callback)
 void setPageTitle(const QString &title)
 {
     editor_set_page_title(title.toUtf8().constData());
+}
+
+QString localDateTime(bool longDate)
+{
+    char *text = editor_local_date_time(longDate ? 1 : 0);
+    const QString result = QString::fromUtf8(text);
+    std::free(text);
+    return result;
+}
+
+std::array<int, 6> localNow()
+{
+    std::array<int, 6> fields{};
+    editor_local_now(fields.data());
+    return fields;
+}
+
+QList<int> localeSortOrder(const QList<QByteArray> &keys, bool descending)
+{
+    QList<int> order(keys.size());
+    if (!keys.isEmpty())
+        editor_locale_sort_order(keys.join('\n').constData(), static_cast<int>(keys.size()), descending ? 1 : 0, order.data());
+    return order;
 }
 
 QString platformName()
