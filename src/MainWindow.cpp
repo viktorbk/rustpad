@@ -9,6 +9,7 @@
 #include "EditorWidget.h"
 #include "FileController.h"
 #include "Languages.h"
+#include "MacroController.h"
 #include "generated/CommandIds.h"
 
 #ifdef EDITOR_TEST_HOOKS
@@ -184,6 +185,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_editCommands = new EditCommands(
             m_editor, m_documents, m_commands, [this](const QString &title, const QString &text) { showNotice(title, text); }, this);
     connect(m_editCommands, &EditCommands::stateChanged, this, [this] { refreshUi(); });
+    m_macros = new MacroController(m_editor, m_documents, m_commands, this, this);
 
     // Scintilla reports changes of content, caret or selection here, and also
     // every scroll step, which changes nothing the bars show.
@@ -564,7 +566,11 @@ void MainWindow::paste()
             return;
         }
         QGuiApplication::clipboard()->setText(text);
+        // The command that asked for this has long returned, so a macro
+        // being recorded has to be told that this paste is the user's.
+        m_macros->beginUserAction();
         m_editor->send(SCI_PASTE);
+        m_macros->endUserAction();
         m_editor->setFocus();
     });
 #else

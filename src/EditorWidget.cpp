@@ -53,10 +53,21 @@ EditorWidget::EditorWidget(QWidget *parent)
 void EditorWidget::keyPressEvent(QKeyEvent *event)
 {
     // Scintilla leaves the event accepted only if it has a command for the key.
+    ++m_inputDepth;
     ScintillaEditBase::keyPressEvent(event);
+    --m_inputDepth;
 
 #ifdef Q_OS_WASM
     if (event->isAccepted() && isShortcutToKeepFromBrowser(*event))
         wasm_browser::cancelBrowserDefaultForCurrentKey();
 #endif
+}
+
+// Text from the browser's input handling: composed characters and, on touch
+// keyboards, all typing.
+void EditorWidget::inputMethodEvent(QInputMethodEvent *event)
+{
+    ++m_inputDepth;
+    ScintillaEditBase::inputMethodEvent(event);
+    --m_inputDepth;
 }

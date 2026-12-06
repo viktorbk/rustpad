@@ -100,7 +100,8 @@ void Commands::setHandler(int id, std::function<void()> handler)
     QAction *action = m_actions.value(id);
     if (!action)
         return;
-    connect(action, &QAction::triggered, this, [handler = std::move(handler)] { handler(); });
+    m_handlers.insert(id, std::move(handler));
+    connect(action, &QAction::triggered, this, [this, id] { run(id); });
     if (m_keySequences.contains(id)) {
         const QKeySequence shortcut(m_keySequences.value(id));
         action->setShortcut(shortcut);
@@ -109,6 +110,16 @@ void Commands::setHandler(int id, std::function<void()> handler)
     }
     m_handled.insert(id);
     action->setEnabled(true);
+}
+
+void Commands::run(int id)
+{
+    const auto handler = m_handlers.constFind(id);
+    if (handler == m_handlers.constEnd())
+        return;
+    emit aboutToRun(id);
+    (*handler)();
+    emit finished(id);
 }
 
 void Commands::setCheckable(int id)

@@ -1267,6 +1267,153 @@ async function main() {
             (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true,
             JSON.stringify(await tabs()));
 
+        // Macros -----------------------------------------------------------------------
+        // Start Recording, Stop Recording, Playback, Run a Macro Multiple Times, Save Current Recorded Macro.
+        const macroStates = () => enabled('IDM_MACRO_STARTRECORDINGMACRO', 'IDM_MACRO_STOPRECORDINGMACRO',
+            'IDM_MACRO_PLAYBACKRECORDEDMACRO', 'IDM_MACRO_RUNMULTIMACRODLG', 'IDM_MACRO_SAVECURRENTMACRO');
+        const macroStatesAre = async (...expected) => {
+            const matched = await until(async () => same(await macroStates(), expected));
+            return [matched === true, String(await macroStates())];
+        };
+        check('before anything is recorded, only Start Recording is offered', ...await macroStatesAre(true, false, false, false, false));
+
+        // A macro that puts "- " in front of a line and goes to the start of the next one.
+        await setText('one\ntwo\nthree\nfour\nfive');
+        await input.press('Home', { ctrl: true });
+        await clickOn(`tool:${CMD.IDM_MACRO_STARTRECORDINGMACRO}`);
+        check('while recording, Stop Recording is offered and nothing else', ...await macroStatesAre(false, true, false, false, false));
+        await input.type('- ');
+        await input.press('ArrowDown');
+        await input.press('Home');
+        await clickOn(`tool:${CMD.IDM_MACRO_STOPRECORDINGMACRO}`);
+        check('after recording, Playback and Run a Macro Multiple Times are offered', ...await macroStatesAre(true, false, true, true, false));
+        check('recording leaves what was typed as it is', ...await becomes('- one\ntwo\nthree\nfour\nfive'));
+
+        const playbackKeyCancelled = await browserDefaultCancelled('p', { ctrl: true, shift: true });
+        check('Ctrl+Shift+P plays the macro back, and is kept from the browser\'s print dialog',
+            (await text()) === withEol('- one\n- two\nthree\nfour\nfive') && playbackKeyCancelled === true,
+            `${JSON.stringify(await text())} cancelled ${playbackKeyCancelled}`);
+        await input.press('z', { ctrl: true });
+        check('one Undo takes a whole playback back', ...await becomes('- one\ntwo\nthree\nfour\nfive'));
+
+        await input.press('Home', { ctrl: true });
+        await input.press('ArrowDown');
+        await clickOn(`tool:${CMD.IDM_MACRO_RUNMULTIMACRODLG}`);
+        const runDialog = await until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        await sleep(300);
+        await screenshot('19-run-a-macro-multiple-times');
+        // No click into the number field: it has the keyboard, and Enter is Run.
+        await input.type('2');
+        await input.press('Enter');
+        check('Run a Macro Multiple Times: typing 2 and pressing Enter runs it twice',
+            Boolean(runDialog) && (await until(async () => (await text()) === withEol('- one\n- two\n- three\nfour\nfive'))) === true
+            && (await rect('dialogbutton:Cancel')) === null, JSON.stringify(await text()));
+        await input.type('!');
+        check('typing works right after running it', ...await becomes('- one\n- two\n- three\n!four\nfive'));
+        await input.press('Backspace');
+
+        await trigger('IDM_MACRO_RUNMULTIMACRODLG');
+        await until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        await sleep(300);
+        await clickOn('dialogbutton:Run until the end of file');
+        await input.press('Enter');
+        check('Run until the end of file goes through the remaining lines, each once, and stops',
+            ...await becomes('- one\n- two\n- three\n- four\n- five'));
+        await input.press('z', { ctrl: true });
+        check('and all those runs are one step for Undo', ...await becomes('- one\n- two\n- three\nfour\nfive'));
+        await trigger('IDM_MACRO_RUNMULTIMACRODLG');
+        await until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        await sleep(200);
+        await input.press('Escape');
+        check('Escape closes the dialog without running anything',
+            (await until(async () => (await rect('dialogbutton:Cancel')) === null)) === true
+            && (await text()) === withEol('- one\n- two\n- three\nfour\nfive'), JSON.stringify(await text()));
+
+        // Notepad++'s key for starting and stopping, and a menu command inside a macro.
+        await setText('abcdef');
+        await input.press('Home', { ctrl: true });
+        const recordKeyCancelled = await browserDefaultCancelled('r', { ctrl: true, shift: true });
+        const recordingByKey = await macroStatesAre(false, true, false, false, false);
+        await input.press('ArrowRight', { shift: true });
+        await until(async () => (await command('IDM_EDIT_DELETE')).enabled);
+        await trigger('IDM_EDIT_DELETE');
+        await input.press('r', { ctrl: true, shift: true });
+        check('Ctrl+Shift+R starts and stops a recording, and does not reload the page',
+            recordKeyCancelled === true && recordingByKey[0] && (await macroStatesAre(true, false, true, true, false))[0] && (await text()) === 'bcdef',
+            `cancelled ${recordKeyCancelled}, ${recordingByKey[1]}, ${await macroStates()}, ${JSON.stringify(await text())}`);
+        // Delete is greyed out until the macro's first step has selected something; it runs all the same.
+        await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+        check('a menu command run while recording is replayed once, and not also as what it did in the editor',
+            ...await becomes('cdef'));
+
+        // Undo while recording takes back what was typed in the playback too.
+        await setText('');
+        await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+        await input.type('q');
+        await input.press('z', { ctrl: true });
+        await input.type('w');
+        await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+        await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+        check('Undo by key while recording is part of the macro', ...await becomes('ww'));
+
+        // Only what the user does is recorded: here the test changes the text behind the editor's back.
+        await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+        await reset();
+        await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+        check('a recording in which the user did nothing leaves no macro to play', ...await macroStatesAre(true, false, false, false, false));
+
+        // A macro can open a document and carry on in it.
+        await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+        await trigger('IDM_FILE_NEW');
+        await input.type('n');
+        await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+        await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+        check('File > New inside a macro opens a document on playback, and the typing goes into it',
+            (await until(async () => (await titles()).length === 3)) === true && (await text()) === 'n' && (await tabs()).current === 2,
+            `${await titles()} ${JSON.stringify(await text())}`);
+
+        if (clipboardTests) {
+            const clipboard = () => session.evaluate('navigator.clipboard.readText()');
+            // Text pasted from outside the macro is kept in it...
+            await setText('');
+            await session.evaluate("navigator.clipboard.writeText('X')");
+            await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+            await input.press('v', { ctrl: true }, ['paste']);
+            await sleep(300);
+            await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+            await session.evaluate("navigator.clipboard.writeText('Y')");
+            await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+            await sleep(300);
+            check('text pasted while recording is replayed as that text, without the page reading the clipboard again',
+                (await text()) === 'XX' && (await clipboard()) === 'Y' && (await rect('dialogbutton:OK')) === null,
+                `${JSON.stringify(await text())}, clipboard ${JSON.stringify(await clipboard())}`);
+
+            // ...while a paste of what the macro itself copied pastes what that run copies.
+            await setText('ab\ncd');
+            await input.press('Home', { ctrl: true });
+            await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+            await input.press('ArrowRight', { shift: true });
+            await input.press('c', { ctrl: true }, ['copy']);
+            await sleep(200);
+            await input.press('End');
+            await input.press('v', { ctrl: true }, ['paste']);
+            await sleep(300);
+            await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+            await input.press('ArrowDown');
+            await input.press('Home');
+            await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+            check('a macro that copies and pastes pastes what it copied in that run', ...await becomes('aba\ncdc'));
+        }
+
+        await trigger('IDM_FILE_CLOSEALL');
+        for (let question = 0; question < 4; question++) {
+            if (await until(async () => (await rect('dialogbutton:No')) !== null)) await clickOn('dialogbutton:No');
+            else break;
+        }
+        check('closing these leaves one fresh document as well',
+            (await until(async () => same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]))) === true,
+            JSON.stringify(await tabs()));
+
         // Files ----------------------------------------------------------------------
         // The browser's own file pickers cannot be operated from a test, so they are
         // replaced by stand-ins that hand out real file handles from the page's

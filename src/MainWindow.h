@@ -11,6 +11,7 @@ class EditCommands;
 class EditorStatusBar;
 class EditorWidget;
 class FileController;
+class MacroController;
 class QMenu;
 class QToolBar;
 class QToolButton;
@@ -54,6 +55,7 @@ private:
     DocumentManager *m_documents = nullptr;
     FileController *m_files = nullptr;
     EditCommands *m_editCommands = nullptr;
+    MacroController *m_macros = nullptr;
     QToolButton *m_newButton = nullptr;
     QToolButton *m_listButton = nullptr;
     QToolButton *m_closeButton = nullptr;

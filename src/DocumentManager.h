@@ -103,6 +103,9 @@ public:
     // The document's file holds the text the document had at `revision`. If
     // the text has changed since, the document stays unsaved.
     void markSaved(int id, quint64 revision);
+    // Closes the undo action a macro opened in the document with
+    // SCI_BEGINUNDOACTION while it was shown.
+    void endUndoAction(int id);
 
     // Call after the editor's content may have changed: updates the saved or
     // unsaved state of the shown document.

@@ -34,6 +34,12 @@ public:
     // ticked one again leaves it ticked.
     void setExclusive(const QList<int> &ids);
 
+    // Runs the command's handler as choosing it in the menu would, whether or
+    // not the menu shows it greyed out just now: a macro replays its commands
+    // faster than the menu catches up with what they changed. Does nothing
+    // for a command without a handler.
+    void run(int id);
+
     // Ignored for commands without a handler.
     void setEnabled(int id, bool enabled);
     void setChecked(int id, bool checked);
@@ -46,11 +52,18 @@ public:
     // Top-level menu by its title without the access-key marker, e.g. "Window".
     QMenu *topLevelMenu(const QString &title) const;
 
+signals:
+    // Around every run of a command's handler, however it was started: from
+    // the menu, the toolbar, its shortcut or a macro.
+    void aboutToRun(int id);
+    void finished(int id);
+
 private:
     QHash<int, QAction *> m_actions;
     QHash<int, QString> m_keySequences;
     QHash<QString, QMenu *> m_topLevelMenus;
     QSet<int> m_handled;
+    QHash<int, std::function<void()>> m_handlers;
     // The shortcuts of the commands that have a handler.
     QSet<QKeySequence> m_ownedShortcuts;
 };

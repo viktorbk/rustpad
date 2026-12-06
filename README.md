@@ -39,7 +39,8 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   Copy to Clipboard, Indent, Convert Case to, Line Operations,
   Comment/Uncomment, EOL Conversion and Blank Operations; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
-  the Language menu; the Window document list; ? > About.
+  the Language menu; Macro > Start Recording, Stop Recording, Playback and Run
+  a Macro Multiple Times; the Window document list; ? > About.
 - Each tab is a Scintilla document shown in the one editor widget
   (`DocumentManager`); caret, selection, scroll position and undo history are
   kept per document. New documents are named "new N" with the lowest free
@@ -69,6 +70,36 @@ Edit commands (`EditCommands`, `text_ops.rs`):
   lines get. The menu offers the two the document does not have.
 - Blank Operations work on the whole document, or on the lines of the
   selection. The tab width is the editor's (4).
+
+Macros (`MacroController`, `macros.rs`):
+
+- Scintilla records the editor actions: between Start and Stop Recording it
+  reports every action that can be replayed (typed text, caret moves,
+  deletions, line commands). Menu commands are recorded by their ids. Which
+  actions and which commands a macro may hold comes from Notepad++
+  (`macro_data.rs`, generated from its sources). Mouse clicks are not
+  recorded, as in Notepad++.
+- Only what the user does is recorded: key presses and typed text reaching
+  the editor, and commands. What the app sends to the editor at other times,
+  such as loading a file, is not.
+- A command Notepad++ records goes into the macro as that command, and what
+  it does in the editor is then not recorded a second time. Close, Save, Save
+  All and Reload are left out although Notepad++ records them: they finish
+  later here, after a file has been written or a question answered, and a
+  macro's next step must not run before that.
+- Undo and Redo while recording are part of the macro, also by key.
+- A playback, however many runs, is one step for Undo in every document it
+  touches. Run until the end of file follows Notepad++'s rule
+  (`run_until_eof_again`): it stops when the caret no longer changes line or
+  turns round.
+- Text pasted while recording is kept in the macro and replayed as that text,
+  because a page cannot read the clipboard later without the browser asking.
+  A paste of something the macro itself copied stays a paste, so "copy this
+  word, paste it there" pastes what each run copies.
+- Ctrl+Shift+R starts and stops a recording, as in Notepad++, and Ctrl+Shift+P
+  plays back; both are kept from the browser (reload, print).
+- Not built yet: Save Current Recorded Macro, which needs storage that lasts
+  between visits, and search steps in macros, which need Search.
 
 Files (`FileController`, `WasmFiles`):
 

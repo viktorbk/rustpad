@@ -7,6 +7,8 @@ Reads Notepad++'s own sources at a pinned release tag and writes:
   rust/editor_core/src/language_data.rs
                                       lexer, keywords, colours and file
                                       extensions of the Language menu's languages
+  rust/editor_core/src/macro_data.rs  what a macro may hold: editor messages
+                                      and menu commands
   src/generated/CommandIds.h          the command ids used by menu and toolbar
   resources/icons/toolbar/*.bmp       standard toolbar icons
   resources/icons/tabbar/*.ico        tab bar icons
@@ -40,6 +42,13 @@ SOURCE_FILES = [
     "WinControls/WindowsDlg/WindowsDlgRc.h",
     "ScintillaComponent/ScintillaEditView.cpp",
     "ScintillaComponent/ScintillaEditView.h",
+    "NppCommands.cpp",
+    "WinControls/shortcut/shortcut.cpp",
+]
+# Editor messages that macros.rs in the Rust core refers to by name.
+MACRO_MESSAGE_NAMES = [
+    "SCI_NEWLINE", "SCI_REPLACESEL", "SCI_PASTE", "SCI_COPY", "SCI_CUT", "SCI_LINECOPY", "SCI_LINECUT",
+    "SCI_COPYALLOWLINE", "SCI_CUTALLOWLINE", "SCI_LINEINDENT", "SCI_LINEDEDENT", "SCI_LINEREVERSE",
 ]
 # Keyword lists are filed in langs.model.xml under these names; setLexer(L_X,
 # LIST_0 | LIST_4) hands the lexer's lists 0 and 4 the words of the first and
@@ -466,6 +475,48 @@ def write_language_data(header: str, imported: dict) -> None:
     (REPO_ROOT / "rust/editor_core/src/language_data.rs").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
 
+def import_macro_rules(tag: str, cache: Path, sources: dict[str, str], ids: dict[str, int]) -> dict:
+    """What Notepad++ lets a macro hold."""
+    messages = parse_defines([read_text(fetch(tag, "scintilla/include/Scintilla.h", cache, root=""))])
+    shortcut = sources["WinControls/shortcut/shortcut.cpp"]
+
+    # recordedMacroStep::isMacroable lists the editor messages in two groups:
+    # those that carry text, then those whose parameters are numbers.
+    macroable = shortcut[shortcut.index("bool recordedMacroStep::isMacroable() const"):]
+    macroable = macroable[:macroable.index("default:")]
+    with_text, plain = macroable.split("mtUseSParameter", 1)
+    names = lambda block: [name for name in re.findall(r"case (SCI_\w+)\s*:", block)]
+    missing = [name for name in names(macroable) + MACRO_MESSAGE_NAMES if name not in messages]
+    if missing:
+        raise SystemExit(f"editor messages without a number: {', '.join(missing)}")
+
+    # Notepad_plus::command records the menu commands in this list.
+    commands = sources["NppCommands.cpp"]
+    recorded = commands[re.search(r"if \(_recordingMacro\)\s*switch \(id\)", commands).start():]
+    recorded = recorded[:recorded.index("_macro.push_back")]
+    command_names = re.findall(r"case (ID[MC]_\w+)\s*:", recorded)
+    return {
+        "text_messages": [(name, messages[name]) for name in names(with_text)],
+        "plain_messages": [(name, messages[name]) for name in names(plain)],
+        "commands": [(name, ids[name]) for name in command_names if name in ids],
+        "named": [(name, messages[name]) for name in MACRO_MESSAGE_NAMES],
+    }
+
+
+def write_macro_data(header: str, rules: dict) -> None:
+    def table(name: str, comment: str, rows: list[tuple[str, int]]) -> list[str]:
+        return [f"/// {comment}", f"pub static {name}: &[u32] = &["] + [f"    {value}, // {label}" for label, value in rows] + ["];", ""]
+
+    out = [header]
+    out += table("TEXT_MESSAGES", "Editor messages a macro may hold whose last parameter is text.", rules["text_messages"])
+    out += table("PLAIN_MESSAGES", "Editor messages a macro may hold whose parameters are numbers.", rules["plain_messages"])
+    out += table("RECORDED_COMMANDS", "Menu commands Notepad++ records when they are run while a macro is recorded.", rules["commands"])
+    out += ["/// Editor messages referred to by name.", "pub mod sci {"]
+    out += [f"    pub const {name.removeprefix('SCI_')}: u32 = {value};" for name, value in rules["named"]]
+    out.append("}")
+    (REPO_ROOT / "rust/editor_core/src/macro_data.rs").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+
+
 def rust_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -516,6 +567,8 @@ def main() -> int:
     (REPO_ROOT / "rust/editor_core/src/menu_data.rs").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
     write_language_data(header, languages)
+    macro_rules = import_macro_rules(args.tag, cache, sources, ids)
+    write_macro_data(header, macro_rules)
 
     # --- C++: command ids -----------------------------------------------------------
     cpp = [header, "#pragma once\n", "// Command ids, named and numbered as in Notepad++.", "namespace cmd {\n"]
@@ -543,6 +596,8 @@ def main() -> int:
     print(f"menu rows: {len(menu)} ({commands} commands), toolbar entries: {len(toolbar)}, "
           f"command ids: {len(used)}, icons: {len(icon_files)}, languages: {len(languages['languages'])}")
     print(f"Language menu entries left out: {', '.join(languages['left_out'])}")
+    print(f"macros: {len(macro_rules['text_messages']) + len(macro_rules['plain_messages'])} editor messages, "
+          f"{len(macro_rules['commands'])} menu commands")
     return 0
 
 

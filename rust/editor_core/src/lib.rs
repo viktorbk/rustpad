@@ -9,6 +9,8 @@ mod documents;
 mod files;
 mod language_data;
 mod languages;
+mod macro_data;
+mod macros;
 mod menu_data;
 mod status_bar;
 mod text_ops;
@@ -18,6 +20,10 @@ use detect::{detect_language, language_from_first_line};
 use documents::{default_eol_mode, tabs_to_close, untitled_name};
 use files::{decode_file, encode_file};
 use languages::{language_commands, language_comments, language_description, language_for_file, language_setup};
+use macros::{
+    macro_command_states, macro_message_carries_text, macro_pasted_text, macro_record_command, macro_record_message,
+    run_until_eof_again, run_until_eof_start,
+};
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 use text_ops::{
     comment_lines, convert_case, convert_tabs, format_date_time, remove_consecutive_duplicate_lines, remove_duplicate_lines,
@@ -237,6 +243,46 @@ mod ffi {
         uncommented: u32,
     }
 
+    /// What a step of a macro replays.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum MacroStepKind {
+        /// An editor message whose parameters are numbers.
+        Message,
+        /// An editor message whose last parameter is `text`.
+        TextMessage,
+        /// A menu command; `message` is its id.
+        Command,
+        /// Text pasted from outside the macro: `text`, with line feeds.
+        PastedText,
+    }
+
+    /// One step of a recorded macro.
+    struct MacroStep {
+        kind: MacroStepKind,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        text: Vec<u8>,
+    }
+
+    /// Which commands of the Macro menu are available.
+    struct MacroCommandStates {
+        start: bool,
+        stop: bool,
+        playback: bool,
+        run_multiple: bool,
+    }
+
+    /// Where "run until the end of file" stands; see `run_until_eof_again`.
+    struct RunUntilEof {
+        last_line: i64,
+        current_line: i64,
+        runs: u32,
+        cursor_moved_up: bool,
+        delta_last_line: i64,
+        delta_current_line: i64,
+    }
+
     /// Words for one of a lexer's keyword lists.
     struct KeywordList {
         index: u8,
@@ -384,6 +430,35 @@ mod ffi {
         /// Formats a date and time with a Windows picture such as
         /// "yyyy-MM-dd HH:mm:ss".
         fn format_date_time(picture: &str, year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> String;
+
+        /// Whether the last parameter of an editor message is text.
+        fn macro_message_carries_text(message: u32) -> bool;
+
+        /// Adds an action the editing component reported while recording to
+        /// a macro. `text` is the text the message carries or, for a paste,
+        /// the text that was pasted.
+        fn macro_record_message(
+            steps: &mut Vec<MacroStep>,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+            text: &[u8],
+            windows_eol: bool,
+        );
+
+        /// Adds a menu command to a macro if macros record it; says whether.
+        fn macro_record_command(steps: &mut Vec<MacroStep>, command: u32) -> bool;
+
+        fn macro_command_states(recording: bool, has_macro: bool) -> MacroCommandStates;
+
+        /// The text of a `PastedText` step with the document's line endings.
+        fn macro_pasted_text(text: &[u8], eol: EolMode) -> Vec<u8>;
+
+        /// Starts "run until the end of file" from the caret's line.
+        fn run_until_eof_start(line_count: i64, current_line: i64) -> RunUntilEof;
+
+        /// After each run of the macro: whether to run it once more.
+        fn run_until_eof_again(state: &mut RunUntilEof, line_count: i64, current_line: i64) -> bool;
 
         /// Detects a file's encoding and line endings and converts it to UTF-8.
         fn decode_file(bytes: &[u8]) -> DecodedFile;

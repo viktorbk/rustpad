@@ -1,5 +1,6 @@
 #include "FileController.h"
 
+#include "DialogFocus.h"
 #include "DocumentManager.h"
 #include "WasmFiles.h"
 
@@ -43,40 +44,6 @@ std::optional<int> eolModeOf(const editor_core::DecodedFile &file)
         return SC_EOL_LF;
     }
 }
-
-// Puts the keyboard focus where it belongs once a dialog is up. Qt for
-// WebAssembly does not get this right by itself:
-//   - in a question, the focus lands on the second button, so Enter would
-//     pick "No" although "Yes" is the default;
-//   - with a text field, typed text only arrives once the window's hidden
-//     input element has the browser's keyboard focus, which asking for the
-//     input panel arranges.
-class DialogFocus : public QObject
-{
-public:
-    explicit DialogFocus(QDialog *dialog)
-        : QObject(dialog)
-    {
-        dialog->installEventFilter(this);
-    }
-
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override
-    {
-        if (event->type() == QEvent::WindowActivate) {
-            QTimer::singleShot(0, watched, [dialog = static_cast<QDialog *>(watched)] {
-                if (auto *field = dialog->findChild<QLineEdit *>()) {
-                    field->setFocus();
-                    field->selectAll();
-                    QGuiApplication::inputMethod()->show();
-                } else if (auto *box = qobject_cast<QMessageBox *>(dialog); box && box->defaultButton()) {
-                    box->defaultButton()->setFocus();
-                }
-            });
-        }
-        return false;
-    }
-};
 
 // A dialog that reports its answer through a callback instead of blocking.
 void ask(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QString &text,

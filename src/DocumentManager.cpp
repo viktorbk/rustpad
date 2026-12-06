@@ -409,6 +409,11 @@ void DocumentManager::markSaved(int id, quint64 revision)
     emit changed();
 }
 
+void DocumentManager::endUndoAction(int id)
+{
+    withDocument(id, [&] { m_editor->send(SCI_ENDUNDOACTION); });
+}
+
 void DocumentManager::refreshModifiedState()
 {
     // While the editor is lent to another document, its state says nothing

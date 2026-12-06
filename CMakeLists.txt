@@ -24,6 +24,7 @@ qt_add_executable(editor
     src/DocumentManager.cpp
     src/DocumentManager.h
     src/DocumentTabBar.cpp
+    src/DialogFocus.h
     src/DocumentTabBar.h
     src/EditCommands.cpp
     src/EditCommands.h
@@ -37,6 +38,8 @@ qt_add_executable(editor
     src/FileController.h
     src/Languages.cpp
     src/Languages.h
+    src/MacroController.cpp
+    src/MacroController.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/generated/CommandIds.h
