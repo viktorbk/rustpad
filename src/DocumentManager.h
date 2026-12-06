@@ -36,6 +36,11 @@ public:
     // A new empty document named "new N". Returns its id.
     int newDocument();
 
+    // Gives a new document a text of the app's own, such as the welcome text.
+    // That is not an edit: it cannot be undone, the document stays unmodified,
+    // and until the user changes it, it still makes way for an opened file.
+    void fillNewDocument(int id, const QByteArray &text);
+
     // A document holding the content of a file. `text` is UTF-8; `eolMode` is
     // the Scintilla line-ending mode, or empty to keep the default. `fileId`
     // identifies the file for saving in place (0 if that is not possible).
@@ -129,6 +134,8 @@ private:
         quint32 untitledNumber = 0;
         bool untitled = true;
         bool modified = false;
+        // Started with a text of the app's own; see fillNewDocument().
+        bool prefilled = false;
         int fileId = 0;
         editor_core::FileEncoding encoding = editor_core::FileEncoding::Utf8;
         int language = cmd::IDM_LANG_TEXT;

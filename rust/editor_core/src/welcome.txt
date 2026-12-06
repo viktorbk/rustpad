@@ -1,0 +1,40 @@
+Welcome to RustPad++
+====================
+
+RustPad++ is a text editor that runs in your browser. There is nothing to
+install and no server behind it: your text and your files stay on your
+own computer.
+
+It is inspired by Notepad++, and its menus, shortcuts and icons come from
+there. Thank you, Don Ho and everyone who has built Notepad++ over the
+years. RustPad++ is an independent project and not part of Notepad++.
+
+Getting started
+---------------
+* This text is only a greeting. Press Ctrl+A and type or paste to replace
+  it, or start a new document with Ctrl+Alt+N or the + at the top right.
+* Open a file with File > Open (Ctrl+O). Every file gets its own tab, and
+  the first one takes the place of this greeting.
+* Save with Ctrl+S. Chrome and Edge save straight back into the file (they
+  ask for permission once); other browsers hand you the file as a download.
+* Close a tab with Ctrl+Alt+W or the x on the tab. You are asked before
+  text that is not saved is thrown away.
+
+What it can do
+--------------
+* Language menu: colours for 91 languages. A file gets its language from
+  its name, and SQL pasted into an empty document is recognised by itself.
+* Edit menu: change case, sort lines, remove duplicate lines, trim spaces,
+  comment code (Ctrl+Q) and convert line endings.
+* Macro menu: record what you do (Ctrl+Shift+R), play it back
+  (Ctrl+Shift+P), or save it with a name and a shortcut of its own.
+* The bar at the bottom shows length, lines, caret position, line endings
+  and encoding.
+
+Good to know
+------------
+* The browser keeps Ctrl+N, Ctrl+W and Ctrl+Page up/down for its own tabs.
+  Here New is Ctrl+Alt+N, Close Ctrl+Alt+W, next tab Ctrl+Alt+Page down.
+* Menu entries in grey, such as everything under Search, are not built yet.
+* Add ?welcome=0 to the address to start with an empty document.
+* Free software (GPL version 3): https://github.com/viktorbk/rustpad

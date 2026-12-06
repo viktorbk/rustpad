@@ -15,6 +15,7 @@ mod menu_data;
 mod saved_macros;
 mod status_bar;
 mod text_ops;
+mod welcome;
 
 use commands::{menu_entries, toolbar_entries};
 use detect::{detect_language, language_from_first_line};
@@ -34,6 +35,7 @@ use text_ops::{
     comment_lines, convert_case, convert_tabs, format_date_time, remove_consecutive_duplicate_lines, remove_duplicate_lines,
     remove_empty_lines, sort_lines, trim_lines,
 };
+use welcome::welcome_text;
 
 /// The app's name, as shown in the page title, the ? menu and the About dialog.
 pub const APP_NAME: &str = "RustPad++";
@@ -373,6 +375,10 @@ mod ffi {
 
         /// The app's version ("0.0.1"), as shown in the ? menu and the About dialog.
         fn app_version() -> String;
+
+        /// The text the first document of a visit holds: what the app is and
+        /// how to use it, with the given line endings.
+        fn welcome_text(eol: EolMode) -> String;
 
         /// Builds the status bar texts the way Notepad++ shows them.
         /// `selections` holds every selection range, in any order.

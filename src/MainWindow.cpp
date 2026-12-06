@@ -83,16 +83,37 @@ const std::array<std::pair<editor_core::FileEncoding, int>, 5> kEncodingCommands
 
 // Line endings for new documents, and for files that have none yet: those of
 // the system the app runs on, which in a browser is the browser's system.
-int defaultEolMode()
+editor_core::EolMode defaultEol()
 {
 #ifdef Q_OS_WASM
     const QByteArray platform = wasm_browser::platformName().toUtf8();
 #else
     const QByteArray platform = QSysInfo::kernelType().toUtf8();
 #endif
-    const editor_core::EolMode mode =
-            editor_core::default_eol_mode(rust::Str(platform.constData(), static_cast<std::size_t>(platform.size())));
-    return mode == editor_core::EolMode::Windows ? SC_EOL_CRLF : SC_EOL_LF;
+    return editor_core::default_eol_mode(rust::Str(platform.constData(), static_cast<std::size_t>(platform.size())));
+}
+
+// The same as Scintilla's line-ending mode.
+int defaultEolMode()
+{
+    return defaultEol() == editor_core::EolMode::Windows ? SC_EOL_CRLF : SC_EOL_LF;
+}
+
+// A visit starts with a text about the app in its first document, unless the
+// page's address says otherwise ("?welcome=0").
+bool startsWithWelcomeText()
+{
+#ifdef Q_OS_WASM
+    return wasm_browser::urlParameter(QStringLiteral("welcome")) != QLatin1String("0");
+#else
+    return true;
+#endif
+}
+
+QByteArray welcomeText()
+{
+    const rust::String text = editor_core::welcome_text(defaultEol());
+    return QByteArray(text.data(), static_cast<qsizetype>(text.size()));
 }
 
 // The app's name; the Rust core holds it, next to the menu texts that use it.
@@ -184,6 +205,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_documents = new DocumentManager(
             m_editor, m_tabBar, [this] { configureDocument(); },
             [this](int language) { languages::attachLexer(*m_editor, language); }, this);
+    // Before the editor's changes are listened to below: this text is not
+    // something the user pasted, whose language would be worth guessing.
+    if (startsWithWelcomeText())
+        m_documents->fillNewDocument(m_documents->currentId(), welcomeText());
     m_files = new FileController(m_documents, this, m_editor, this);
     connect(m_tabBar, &DocumentTabBar::closeRequested, this, [this](int tabIndex) { m_files->requestCloseTab(tabIndex); });
     connect(m_tabBar, &DocumentTabBar::newTabRequested, this, [this] { m_documents->newDocument(); });

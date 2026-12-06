@@ -54,6 +54,16 @@ int DocumentManager::newDocument()
     return id;
 }
 
+void DocumentManager::fillNewDocument(int id, const QByteArray &text)
+{
+    const auto document = m_documents.find(id);
+    if (document == m_documents.end())
+        return;
+    withDocument(id, [&] { loadText(text, std::nullopt); });
+    document->prefilled = true;
+    emit changed();
+}
+
 int DocumentManager::addFileDocument(const QString &name, const QByteArray &text, editor_core::FileEncoding encoding,
                                      std::optional<int> eolMode, int fileId)
 {
@@ -259,6 +269,9 @@ bool DocumentManager::isPristine(int id)
     const auto document = m_documents.constFind(id);
     if (document == m_documents.constEnd() || !document->untitled || document->untitledNumber == 0 || document->modified)
         return false;
+    // Unmodified, a prefilled document holds exactly the text it started with.
+    if (document->prefilled)
+        return true;
     bool empty = false;
     withDocument(id, [&] { empty = m_editor->send(SCI_GETLENGTH) == 0; });
     return empty;

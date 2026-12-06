@@ -48,6 +48,13 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   (`DocumentManager`); caret, selection, scroll position and undo history are
   kept per document. New documents are named "new N" with the lowest free
   number (`documents.rs`).
+- A visit starts with a welcome text in "new 1": forty lines on what the app
+  is, its thanks to Notepad++ and how to use it (`welcome.txt` in the Rust
+  core; its tests keep the shortcuts and numbers it names true). The text is
+  not an edit: the document is unmodified, Undo does not remove it, and the
+  first opened file takes its place as it would an empty "new 1"
+  (`DocumentManager::fillNewDocument`). `?welcome=0` in the address starts
+  with an empty document instead; the end-to-end tests use that.
 
 Edit commands (`EditCommands`, `text_ops.rs`):
 

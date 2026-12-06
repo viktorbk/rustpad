@@ -376,9 +376,11 @@ async function main() {
 
         // Loads the app and waits for its test hooks. A page that is being
         // replaced loses its hooks first, so the wait cannot be met by it.
-        const loadApp = async () => {
+        // A visit normally starts with a text about the app; the checks want
+        // an empty document, which "?welcome=0" in the address gives.
+        const loadApp = async (query = '?welcome=0') => {
             await session.evaluate('delete globalThis.editorTest').catch(() => {});
-            await session.send('Page.navigate', { url: `${origin}/editor.html` });
+            await session.send('Page.navigate', { url: `${origin}/editor.html${query}` });
             for (let attempt = 0; attempt < 300; attempt++) {
                 await sleep(200);
                 if (await session.evaluate("typeof globalThis.editorTest === 'object'").catch(() => false)) {
@@ -1538,8 +1540,9 @@ async function main() {
         // The browser's own file pickers cannot be operated from a test, so they are
         // replaced by stand-ins that hand out real file handles from the page's
         // private file system. Reading, writing and "is this the same file" then work
-        // exactly as they do with files on disk.
-        await session.evaluate(`(async () => {
+        // exactly as they do with files on disk. They belong to the page, so a
+        // page that was loaded again needs them installed again.
+        const installFilePickers = () => session.evaluate(`(async () => {
             const root = await navigator.storage.getDirectory();
             for await (const name of root.keys()) await root.removeEntry(name);
             globalThis.testFiles = {
@@ -1569,6 +1572,7 @@ async function main() {
                 return root.getFileHandle(name, { create: true });
             };
         })()`);
+        await installFilePickers();
         const utf8 = (content) => Array.from(Buffer.from(content, 'utf8'));
         const putFile = (name, bytes) => session.evaluate(`testFiles.write(${JSON.stringify(name)}, ${JSON.stringify(bytes)})`);
         const fileBytes = (name) => session.evaluate(`testFiles.read(${JSON.stringify(name)})`).catch(() => null);
@@ -2406,6 +2410,49 @@ async function main() {
                 `${JSON.stringify(typedText)} ${JSON.stringify(await statusBar())}`);
         }
         await session.send('Emulation.setUserAgentOverride', { userAgent: '' });
+
+        // A visit starts with a text about the app --------------------------------------------
+        // Every load so far asked for an empty document; a plain visit gets the greeting.
+        await loadApp('');
+        const greeting = await text();
+        const greetingLines = greeting.split(eol);
+        check('a visit starts with forty lines about the app, in an unmodified "new 1"',
+            greetingLines.length === 40 && greetingLines[0] === 'Welcome to RustPad++' && greeting.includes('inspired by Notepad++')
+            && greeting.includes('Thank you') && same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }])
+            && (await caret()) === 0,
+            `${greetingLines.length} lines ${JSON.stringify(greeting.slice(0, 60))} ${JSON.stringify(await tabs())}`);
+        check('it is normal text with the system\'s line endings, and the status bar counts its lines',
+            (await statusBar())[0] === 'Normal text file' && (await statusBar())[1].includes('lines: 40') && (await statusBar())[3] === eolName
+            && (await unsavedWarning()) === false, JSON.stringify(await statusBar()));
+        await screenshot('18-welcome');
+
+        await input.press('z', { ctrl: true });
+        await input.type('x');
+        const typedInto = (await text()) === `x${greeting}` && (await until(async () => (await tabs()).tabs[0].modified)) === true;
+        await input.press('z', { ctrl: true });
+        await input.press('z', { ctrl: true });
+        check('the greeting is not an edit: Undo leaves it, and undoing what was typed into it leaves the document unmodified',
+            typedInto && (await text()) === greeting && (await until(async () => (await tabs()).tabs[0].modified === false)) === true,
+            `${typedInto} ${JSON.stringify((await text()).slice(0, 30))} ${JSON.stringify(await tabs())}`);
+
+        await installFilePickers();
+        await putFile('first.txt', utf8('from a file\n'));
+        await openFiles('first.txt');
+        check('the first file that is opened takes the place of the greeting',
+            (await until(async () => same((await tabs()).tabs, [{ file: true, modified: false, title: 'first.txt' }]))) === true
+            && (await text()) === 'from a file\n', `${JSON.stringify(await tabs())} ${JSON.stringify((await text()).slice(0, 30))}`);
+
+        await loadApp('');
+        await input.press('a', { ctrl: true });
+        await session.evaluate(`navigator.clipboard.writeText(${JSON.stringify('-- The rows to move\nSELECT s.Id, s.Dato\nFROM avdekl.Statuser s\nWHERE s.IsDeleted = 0;\n')})`);
+        await input.press('v', { ctrl: true }, ['paste']);
+        check('SQL pasted over the whole greeting is recognised, as it is in an empty document',
+            (await until(async () => (await documentType()) === 'Structured Query Language file')) === true
+            && (await text()).startsWith('-- The rows to move'), `${await documentType()} ${JSON.stringify((await text()).slice(0, 30))}`);
+
+        await loadApp();
+        check('with "?welcome=0" in the address a visit starts with an empty document',
+            (await text()) === '' && same((await tabs()).tabs, [{ file: false, modified: false, title: 'new 1' }]), JSON.stringify(await text()));
 
         check('no errors in the browser console', session.consoleErrors.length === 0, session.consoleErrors.slice(0, 3).join(' | '));
         for (const warning of [...new Set(session.consoleWarnings)].slice(0, 10)) note(`console warning: ${warning}`);

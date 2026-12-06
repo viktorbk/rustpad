@@ -59,6 +59,10 @@ QList<int> localeSortOrder(const QList<QByteArray> &keys, bool descending);
 // example "Windows", "Win32", "macOS" or "Linux x86_64". May be empty.
 QString platformName();
 
+// The value of a parameter in the page's address ("?name=value"), or a null
+// string when the address does not have that parameter.
+QString urlParameter(const QString &name);
+
 // A text the browser keeps for this site between visits (its localStorage).
 // `storedText` gives a null string when nothing was ever stored under the
 // key, or when the browser gives the page no storage; `storeText` then

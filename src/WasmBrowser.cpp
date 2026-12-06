@@ -90,6 +90,13 @@ EM_JS(char *, editor_platform_name, (), {
     return stringToNewUTF8(name);
 });
 
+// Returns 0 when the address has no such parameter; otherwise the caller frees
+// the returned string.
+EM_JS(char *, editor_url_parameter, (const char *name), {
+    const value = new URLSearchParams(window.location.search).get(UTF8ToString(name));
+    return value === null ? 0 : stringToNewUTF8(value);
+});
+
 // The browser's storage for this site. It can be switched off or full, and
 // then throws; the app goes on without it. Returns 0 when nothing is stored
 // under the key; otherwise the caller frees the returned string.
@@ -208,6 +215,18 @@ QString platformName()
     char *name = editor_platform_name();
     const QString result = QString::fromUtf8(name);
     std::free(name);
+    return result;
+}
+
+QString urlParameter(const QString &name)
+{
+    char *value = editor_url_parameter(name.toUtf8().constData());
+    if (!value)
+        return QString();
+    QString result = QString::fromUtf8(value);
+    std::free(value);
+    if (result.isNull())
+        result = QStringLiteral(""); // present and empty is not the same as absent
     return result;
 }
 
