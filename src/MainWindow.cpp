@@ -102,6 +102,12 @@ QString appName()
     return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
 
+QString appVersion()
+{
+    const rust::String version = editor_core::app_version();
+    return QString::fromUtf8(version.data(), static_cast<qsizetype>(version.size()));
+}
+
 void fillWith(QWidget *widget, const QColor &colour)
 {
     QPalette palette = widget->palette();
@@ -581,13 +587,14 @@ void MainWindow::paste()
 void MainWindow::showAbout()
 {
     showNotice(tr("About %1").arg(appName()),
-               tr("%1\n\n"
+               tr("%1\n"
+                  "Version %2\n\n"
                   "A text editor for the browser in the style of Notepad++. It is an independent project and not "
                   "part of Notepad++.\n\n"
                   "Built with Qt, Scintilla and Lexilla, with its logic in Rust, and compiled to WebAssembly. "
                   "The menu structure and the icons come from Notepad++.\n"
                   "Licensed under the GNU General Public License, version 3.")
-                       .arg(appName()));
+                       .arg(appName(), appVersion()));
 }
 
 // A message with an OK button. It is opened without blocking: Qt for

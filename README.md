@@ -267,7 +267,7 @@ tools\publish.ps1 -Toolchain D:\prjs\wasm\toolchain
 ```
 
 Every published build has its own version number, which the app shows as
-"Version x.y.z" in the ? menu and the site as
+"Version x.y.z" in the ? menu and the About dialog, and the site as
 <https://rustpad.myrust.app/version.txt>. It is the version of the Rust core in
 `rust\editor_core\Cargo.toml`. `publish.ps1` raises its last number by one,
 builds the app without the test hooks into `build\publish`, uploads it with

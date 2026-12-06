@@ -446,6 +446,7 @@ async function main() {
             return ran;
         };
         const popupItems = () => session.evaluate('editorTest.popupItems()');
+        const dialogText = () => session.evaluate('editorTest.dialogText()');
         const eol = ['\r\n', '\r', '\n'][await sci('SCI_GETEOLMODE')];
         const eolName = ['Windows (CR LF)', 'Macintosh (CR)', 'Unix (LF)'][await sci('SCI_GETEOLMODE')];
         const statusBar = () => session.evaluate('editorTest.statusBar()');
@@ -795,6 +796,9 @@ async function main() {
         await screenshot('10-help-menu');
         await clickOn(`item:${CMD.IDM_ABOUT}`);
         check('? > About opens a dialog', (await until(async () => (await rect('dialogbutton:OK')) !== null)) === true);
+        const aboutText = await dialogText();
+        check('which names the app and gives the same version as the menu',
+            typeof aboutText === 'string' && aboutText.startsWith(`RustPad++\n${versionLine.text}\n`), JSON.stringify(aboutText));
         await screenshot('10-about');
         await clickOn('dialogbutton:OK');
         await until(async () => (await rect('dialogbutton:OK')) === null);

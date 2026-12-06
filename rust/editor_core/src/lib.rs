@@ -37,6 +37,12 @@ fn app_name() -> String {
     APP_NAME.to_owned()
 }
 
+/// The crate's version is the app's: `tools/publish.ps1` raises it for every
+/// published build.
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
 #[cxx::bridge(namespace = "editor_core")]
 mod ffi {
     /// Line-ending convention of the document.
@@ -329,6 +335,9 @@ mod ffi {
     extern "Rust" {
         /// The app's name, as shown in the page title and the About dialog.
         fn app_name() -> String;
+
+        /// The app's version ("0.0.1"), as shown in the ? menu and the About dialog.
+        fn app_version() -> String;
 
         /// Builds the status bar texts the way Notepad++ shows them.
         /// `selections` holds every selection range, in any order.

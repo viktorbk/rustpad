@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -204,6 +205,14 @@ EMSCRIPTEN_KEEPALIVE const char *editor_test_popup_items()
     return reply(items);
 }
 
+// The text of the message box that is open, or null.
+EMSCRIPTEN_KEEPALIVE const char *editor_test_dialog_text()
+{
+    if (const auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        return reply(QJsonValue(box->text()));
+    return reply(QJsonValue());
+}
+
 } // extern "C"
 
 EM_JS_DEPS(editor_test_hooks, "$UTF8ToString,$stringToUTF8OnStack,$withStackSave");
@@ -221,6 +230,7 @@ EM_JS(void, editor_test_publish, (), {
         trigger: (id) => _editor_test_trigger(id) === 1,
         rect: (what) => withStackSave(() => json(_editor_test_rect(stringToUTF8OnStack(what)))),
         popupItems: () => json(_editor_test_popup_items()),
+        dialogText: () => json(_editor_test_dialog_text()),
     };
 });
 
