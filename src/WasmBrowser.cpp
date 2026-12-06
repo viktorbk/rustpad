@@ -90,6 +90,27 @@ EM_JS(char *, editor_platform_name, (), {
     return stringToNewUTF8(name);
 });
 
+// The browser's storage for this site. It can be switched off or full, and
+// then throws; the app goes on without it. Returns 0 when nothing is stored
+// under the key; otherwise the caller frees the returned string.
+EM_JS(char *, editor_stored_text, (const char *key), {
+    try {
+        const text = window.localStorage.getItem(UTF8ToString(key));
+        return text === null ? 0 : stringToNewUTF8(text);
+    } catch (error) {
+        return 0;
+    }
+});
+
+EM_JS(int, editor_store_text, (const char *key, const char *text), {
+    try {
+        window.localStorage.setItem(UTF8ToString(key), UTF8ToString(text));
+        return 1;
+    } catch (error) {
+        return 0;
+    }
+});
+
 namespace {
 
 std::function<void(const QString &)> g_clipboardCallback;
@@ -188,6 +209,23 @@ QString platformName()
     const QString result = QString::fromUtf8(name);
     std::free(name);
     return result;
+}
+
+QString storedText(const QString &key)
+{
+    char *text = editor_stored_text(key.toUtf8().constData());
+    if (!text)
+        return QString();
+    QString result = QString::fromUtf8(text);
+    std::free(text);
+    if (result.isNull())
+        result = QStringLiteral(""); // stored and empty is not the same as never stored
+    return result;
+}
+
+bool storeText(const QString &key, const QString &text)
+{
+    return editor_store_text(key.toUtf8().constData(), text.toUtf8().constData()) != 0;
 }
 
 } // namespace wasm_browser

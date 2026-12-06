@@ -1280,13 +1280,14 @@ async function main() {
 
         // Macros -----------------------------------------------------------------------
         // Start Recording, Stop Recording, Playback, Run a Macro Multiple Times, Save Current Recorded Macro.
+        // Run a Macro Multiple Times is offered from the start: there is a saved macro to run.
         const macroStates = () => enabled('IDM_MACRO_STARTRECORDINGMACRO', 'IDM_MACRO_STOPRECORDINGMACRO',
             'IDM_MACRO_PLAYBACKRECORDEDMACRO', 'IDM_MACRO_RUNMULTIMACRODLG', 'IDM_MACRO_SAVECURRENTMACRO');
         const macroStatesAre = async (...expected) => {
             const matched = await until(async () => same(await macroStates(), expected));
             return [matched === true, String(await macroStates())];
         };
-        check('before anything is recorded, only Start Recording is offered', ...await macroStatesAre(true, false, false, false, false));
+        check('before anything is recorded, there is nothing to play back or to save', ...await macroStatesAre(true, false, false, true, false));
 
         // A macro that puts "- " in front of a line and goes to the start of the next one.
         await setText('one\ntwo\nthree\nfour\nfive');
@@ -1297,7 +1298,7 @@ async function main() {
         await input.press('ArrowDown');
         await input.press('Home');
         await clickOn(`tool:${CMD.IDM_MACRO_STOPRECORDINGMACRO}`);
-        check('after recording, Playback and Run a Macro Multiple Times are offered', ...await macroStatesAre(true, false, true, true, false));
+        check('after recording, Playback, Run a Macro Multiple Times and Save are offered', ...await macroStatesAre(true, false, true, true, true));
         check('recording leaves what was typed as it is', ...await becomes('- one\ntwo\nthree\nfour\nfive'));
 
         const playbackKeyCancelled = await browserDefaultCancelled('p', { ctrl: true, shift: true });
@@ -1350,7 +1351,7 @@ async function main() {
         await trigger('IDM_EDIT_DELETE');
         await input.press('r', { ctrl: true, shift: true });
         check('Ctrl+Shift+R starts and stops a recording, and does not reload the page',
-            recordKeyCancelled === true && recordingByKey[0] && (await macroStatesAre(true, false, true, true, false))[0] && (await text()) === 'bcdef',
+            recordKeyCancelled === true && recordingByKey[0] && (await macroStatesAre(true, false, true, true, true))[0] && (await text()) === 'bcdef',
             `cancelled ${recordKeyCancelled}, ${recordingByKey[1]}, ${await macroStates()}, ${JSON.stringify(await text())}`);
         // Delete is greyed out until the macro's first step has selected something; it runs all the same.
         await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
@@ -1371,7 +1372,7 @@ async function main() {
         await trigger('IDM_MACRO_STARTRECORDINGMACRO');
         await reset();
         await trigger('IDM_MACRO_STOPRECORDINGMACRO');
-        check('a recording in which the user did nothing leaves no macro to play', ...await macroStatesAre(true, false, false, false, false));
+        check('a recording in which the user did nothing leaves no macro to play', ...await macroStatesAre(true, false, false, true, false));
 
         // A macro can open a document and carry on in it.
         await trigger('IDM_MACRO_STARTRECORDINGMACRO');
@@ -1415,6 +1416,114 @@ async function main() {
             await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
             check('a macro that copies and pastes pastes what it copied in that run', ...await becomes('aba\ncdc'));
         }
+
+        // Saved macros: a name, a shortcut, a place in the Macro menu.
+        // The first Escape closes the menu and leaves the keyboard on the menu bar, as in
+        // Windows; the second one gives it back to the document.
+        const macroMenu = async () => {
+            await clickOn('menu:Macro');
+            const items = (await popupItems()).filter(Boolean);
+            await input.press('Escape');
+            await until(async () => (await rect('popup')) === null);
+            await input.press('Escape');
+            await sleep(100);
+            return items;
+        };
+        const dialogOpen = () => until(async () => (await rect('dialogbutton:Cancel')) !== null);
+        const dialogClosed = () => until(async () => (await rect('dialogbutton:Cancel')) === null);
+        check('the Macro menu ends with the macro Notepad++ comes with and the entry for changing saved macros',
+            same((await macroMenu()).slice(-2), ['Trim Trailing Space and Save\tAlt+Shift+S', 'Modify Shortcut/Delete Macro...']),
+            JSON.stringify(await macroMenu()));
+
+        await setText('');
+        await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+        await input.type('x');
+        await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+        await clickOn(`tool:${CMD.IDM_MACRO_SAVECURRENTMACRO}`);
+        const saveDialog = await dialogOpen();
+        await sleep(300);
+        // All by keyboard: the name, Tab to the tick boxes and the list of keys, Enter for OK.
+        await input.type('Add x');
+        await input.press('Tab');
+        await input.press(' ');     // CTRL
+        await input.press('Tab');
+        await input.press(' ');     // ALT
+        await input.press('Tab');   // SHIFT stays off
+        await input.press('Tab');
+        await input.type('M');
+        await sleep(200);
+        await screenshot('20-save-macro');
+        await input.press('Enter');
+        const saveDialogClosed = await dialogClosed();
+        await input.type('.');
+        check('typing goes to the document again as soon as the macro is saved', ...await becomes('x.'));
+        check('Save Current Recorded Macro asks for a name and a shortcut and lists the macro in the Macro menu',
+            Boolean(saveDialog) && saveDialogClosed === true
+            && same((await macroMenu()).slice(-3), ['Trim Trailing Space and Save\tAlt+Shift+S', 'Add x\tCtrl+Alt+M', 'Modify Shortcut/Delete Macro...']),
+            JSON.stringify(await macroMenu()));
+        check('the recorded macro can be saved once', ...await macroStatesAre(true, false, true, true, false));
+
+        const savedKeyCancelled = await browserDefaultCancelled('m', { ctrl: true, alt: true });
+        check('the macro\'s shortcut runs it and is kept from the browser',
+            (await text()) === 'x.x' && savedKeyCancelled === true, `${JSON.stringify(await text())} cancelled ${savedKeyCancelled}`);
+        await clickOn('menu:Macro');
+        await clickOn('itemtext:Add x');
+        check('choosing it in the Macro menu runs it too', ...await becomes('x.xx'));
+
+        // A recording made later is another macro; the saved one stays as it was.
+        await trigger('IDM_MACRO_STARTRECORDINGMACRO');
+        await input.type('y');
+        await trigger('IDM_MACRO_STOPRECORDINGMACRO');
+        await input.press('m', { ctrl: true, alt: true });
+        await trigger('IDM_MACRO_PLAYBACKRECORDEDMACRO');
+        check('the saved macro and the newly recorded one are two macros', ...await becomes('x.xxyxy'));
+
+        // A shortcut that is taken cannot be given to a macro.
+        await trigger('IDM_MACRO_SAVECURRENTMACRO');
+        await dialogOpen();
+        await sleep(300);
+        await input.type('Clash');
+        await input.press('Tab');
+        await input.press(' ');     // CTRL
+        await input.press('Tab');
+        await input.press('Tab');
+        await input.press('Tab');
+        await input.type('Z');      // Ctrl+Z is Undo
+        await sleep(200);
+        await screenshot('21-save-macro-shortcut-taken');
+        const refusal = await dialogText();
+        await input.press('Enter');
+        await sleep(300);
+        const stillAsking = (await rect('dialogbutton:Cancel')) !== null;
+        await input.press('Escape');
+        check('a shortcut a menu command has already is refused with the reason, and OK is not available',
+            String(refusal).includes('Ctrl+Z is the shortcut of "Undo" already.') && stillAsking && (await dialogClosed()) === true
+            && !(await macroMenu()).some((item) => item.startsWith('Clash')),
+            `${JSON.stringify(refusal)}, dialog still open: ${stillAsking}, ${JSON.stringify(await macroMenu())}`);
+
+        // Modify Shortcut/Delete Macro...
+        await clickOn('menu:Macro');
+        await clickOn('itemtext:Modify Shortcut/Delete Macro...');
+        const manageDialog = await until(async () => (await rect('dialogbutton:Close')) !== null);
+        await screenshot('22-modify-delete-macro');
+        await clickOn('dialogbutton:Delete');   // the first one in the list, Notepad++'s own
+        await until(async () => (await rect('dialogbutton:Yes')) !== null);
+        await clickOn('dialogbutton:Yes');
+        await until(async () => (await rect('dialogbutton:Yes')) === null);
+        await clickOn('dialogbutton:Modify');   // now "Add x"
+        await dialogOpen();
+        await sleep(300);
+        await input.type('Add an x');           // the name is selected, so this replaces it
+        await input.press('Enter');
+        await dialogClosed();
+        await clickOn('dialogbutton:Close');
+        const manageDialogClosed = await until(async () => (await rect('dialogbutton:Close')) === null);
+        await input.type('!');
+        check('typing goes to the document again as soon as that dialog is closed', ...await becomes('x.xxyxy!'));
+        check('saved macros can be deleted and renamed',
+            Boolean(manageDialog) && manageDialogClosed === true
+            && same((await macroMenu()).slice(-2), ['Add an x\tCtrl+Alt+M', 'Modify Shortcut/Delete Macro...'])
+            && !(await macroMenu()).some((item) => item.startsWith('Trim Trailing')), JSON.stringify(await macroMenu()));
 
         await trigger('IDM_FILE_CLOSEALL');
         for (let question = 0; question < 4; question++) {
@@ -2252,6 +2361,21 @@ async function main() {
             await screenshot(`07-display-scale-${scale}x-from-start`);
         }
         await setViewport(1000, 700);
+
+        // The page has been reloaded several times by now: saved macros are kept by the browser.
+        check('saved macros are still there after the page was reloaded, and the deleted one stays deleted',
+            same((await macroMenu()).slice(-2), ['Add an x\tCtrl+Alt+M', 'Modify Shortcut/Delete Macro...'])
+            && !(await macroMenu()).some((item) => item.startsWith('Trim Trailing')), JSON.stringify(await macroMenu()));
+        await reset();
+        await input.press('m', { ctrl: true, alt: true });
+        check('and still run by their shortcut', (await until(async () => (await text()) === 'x')) === true, JSON.stringify(await text()));
+        check('with no macro recorded, a saved one can still be run many times', ...await macroStatesAre(true, false, false, true, false));
+        await trigger('IDM_MACRO_RUNMULTIMACRODLG');
+        await dialogOpen();
+        await sleep(300);
+        await input.type('3');
+        await input.press('Enter');
+        check('Run a Macro Multiple Times runs the saved macro', (await until(async () => (await text()) === 'xxxx')) === true, JSON.stringify(await text()));
 
         // New documents get the line endings of the system the browser runs on.
         // Chromium names the system in navigator.userAgentData; other browsers

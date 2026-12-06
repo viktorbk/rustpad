@@ -42,6 +42,8 @@ qt_add_executable(editor
     src/MacroController.h
     src/MainWindow.cpp
     src/MainWindow.h
+    src/ShortcutDialog.cpp
+    src/ShortcutDialog.h
     src/generated/CommandIds.h
     resources/fonts.qrc
     resources/icons.qrc

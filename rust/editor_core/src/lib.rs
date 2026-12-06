@@ -12,6 +12,7 @@ mod languages;
 mod macro_data;
 mod macros;
 mod menu_data;
+mod saved_macros;
 mod status_bar;
 mod text_ops;
 
@@ -23,6 +24,10 @@ use languages::{language_commands, language_comments, language_description, lang
 use macros::{
     macro_command_states, macro_message_carries_text, macro_pasted_text, macro_record_command, macro_record_message,
     run_until_eof_again, run_until_eof_start,
+};
+use saved_macros::{
+    default_saved_macros, saved_macro, saved_macros_from_text, saved_macros_remove, saved_macros_to_text, shortcut_keys,
+    shortcut_problem, shortcut_text,
 };
 use status_bar::{selection_lines_matter, status_bar_panel_widths, status_bar_texts};
 use text_ops::{
@@ -263,6 +268,7 @@ mod ffi {
     }
 
     /// One step of a recorded macro.
+    #[derive(Clone)]
     struct MacroStep {
         kind: MacroStepKind,
         message: u32,
@@ -276,7 +282,36 @@ mod ffi {
         start: bool,
         stop: bool,
         playback: bool,
+        save: bool,
         run_multiple: bool,
+    }
+
+    /// A macro kept under a name. Its shortcut is held as Notepad++ holds
+    /// it: Ctrl, Alt, Shift and a Windows key code, 0 for no shortcut.
+    struct SavedMacro {
+        name: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        key: u32,
+        steps: Vec<MacroStep>,
+    }
+
+    /// A key a shortcut can use: its Windows key code and its name.
+    struct ShortcutKey {
+        code: u32,
+        name: String,
+    }
+
+    /// Why a key combination cannot be a shortcut in a browser.
+    #[derive(Debug, PartialEq, Eq)]
+    enum ShortcutProblem {
+        None,
+        UnknownKey,
+        /// A key for typing or moving about, without Ctrl or Alt.
+        NeedsCtrlOrAlt,
+        /// The browser keeps it for its own tabs and windows.
+        KeptByBrowser,
     }
 
     /// Where "run until the end of file" stands; see `run_until_eof_again`.
@@ -458,7 +493,33 @@ mod ffi {
         /// Adds a menu command to a macro if macros record it; says whether.
         fn macro_record_command(steps: &mut Vec<MacroStep>, command: u32) -> bool;
 
-        fn macro_command_states(recording: bool, has_macro: bool) -> MacroCommandStates;
+        /// `saved` says that the recorded macro has been saved already;
+        /// `has_saved_macros` that there are saved macros to run.
+        fn macro_command_states(recording: bool, has_macro: bool, saved: bool, has_saved_macros: bool) -> MacroCommandStates;
+
+        /// The keys a macro's shortcut can use, "None" first.
+        fn shortcut_keys() -> Vec<ShortcutKey>;
+
+        /// A shortcut as menus show it, "Ctrl+Alt+M"; empty without a key.
+        fn shortcut_text(ctrl: bool, alt: bool, shift: bool, key: u32) -> String;
+
+        fn shortcut_problem(ctrl: bool, alt: bool, shift: bool, key: u32) -> ShortcutProblem;
+
+        /// A macro to keep, with a copy of the steps.
+        #[allow(clippy::ptr_arg)]
+        fn saved_macro(name: &str, ctrl: bool, alt: bool, shift: bool, key: u32, steps: &Vec<MacroStep>) -> SavedMacro;
+
+        /// The saved macros a first visit starts with.
+        fn default_saved_macros() -> Vec<SavedMacro>;
+
+        /// Takes the macro at `index` off the list.
+        fn saved_macros_remove(macros: &mut Vec<SavedMacro>, index: usize);
+
+        /// The saved macros as one text to keep in the browser, and back.
+        /// What cannot be read or may not be in a macro is left out.
+        #[allow(clippy::ptr_arg)]
+        fn saved_macros_to_text(macros: &Vec<SavedMacro>) -> String;
+        fn saved_macros_from_text(text: &str) -> Vec<SavedMacro>;
 
         /// The text of a `PastedText` step with the document's line endings.
         fn macro_pasted_text(text: &[u8], eol: EolMode) -> Vec<u8>;

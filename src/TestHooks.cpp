@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -75,6 +76,19 @@ QRect rectFor(const QString &what)
             auto *menu = qobject_cast<QMenu *>(widget);
             if (menu && menu->isVisible() && action && menu->actions().contains(action))
                 return globalRect(menu, menu->actionGeometry(action));
+        }
+    } else if (kind == QLatin1String("itemtext")) {
+        // A menu row by its text without access-key marker and shortcut, for
+        // rows that are no numbered command (the saved macros).
+        const QList<QWidget *> topLevels = QApplication::topLevelWidgets();
+        for (QWidget *widget : topLevels) {
+            auto *menu = qobject_cast<QMenu *>(widget);
+            if (!menu || !menu->isVisible())
+                continue;
+            for (QAction *action : menu->actions()) {
+                if (action->text().section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&')) == argument)
+                    return globalRect(menu, menu->actionGeometry(action));
+            }
         }
     } else if (kind == QLatin1String("submenu")) {
         // A row that opens a submenu, by its text, in whichever menu is open.
@@ -208,9 +222,18 @@ EMSCRIPTEN_KEEPALIVE const char *editor_test_popup_items()
 // The text of the message box that is open, or null.
 EMSCRIPTEN_KEEPALIVE const char *editor_test_dialog_text()
 {
-    if (const auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+    QWidget *dialog = QApplication::activeModalWidget();
+    if (const auto *box = qobject_cast<QMessageBox *>(dialog))
         return reply(QJsonValue(box->text()));
-    return reply(QJsonValue());
+    if (!dialog)
+        return reply(QJsonValue());
+    // Any other dialog: what its labels say, one line each.
+    QStringList lines;
+    for (const QLabel *label : dialog->findChildren<QLabel *>()) {
+        if (label->isVisible() && !label->text().isEmpty())
+            lines.append(label->text());
+    }
+    return reply(QJsonValue(lines.join(QLatin1Char('\n'))));
 }
 
 } // extern "C"

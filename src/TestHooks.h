@@ -35,11 +35,14 @@ struct Subjects {
 //   trigger(id)               runs a command as its menu item would
 //   rect(what)                [x, y, width, height] in page coordinates, or null, for
 //                             "menu:<title>", "item:<id>" (in the open menu),
+//                             "itemtext:<text>" (a row of the open menu by its text),
 //                             "submenu:<text>" (a row that opens a submenu), "tool:<id>",
 //                             "tab:<index>", "tabclose:<index>", "button:new|list|close",
 //                             "popup" (the open menu or dialog), "dialogbutton:<text>",
 //                             "editor" (the text area)
 //   popupItems()              texts of the entries in the open menu
+//   dialogText()              what the open dialog says: the text of a message box,
+//                             the labels of any other dialog; null without a dialog
 void install(const Subjects &subjects);
 
 } // namespace test_hooks

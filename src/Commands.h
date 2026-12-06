@@ -48,6 +48,12 @@ public:
     // handler, even if that command is greyed out at the moment.
     bool ownsShortcut(const QKeySequence &keys) const;
 
+    // The menu command that shows this shortcut, by its label without the
+    // access-key marker, or an empty string. `shortcut` is in the wording of
+    // the menus ("Ctrl+Shift+S"). Commands that are not built yet count too:
+    // their keys are taken all the same.
+    QString commandWithShortcut(const QString &shortcut) const;
+
     QAction *action(int id) const;
     // Top-level menu by its title without the access-key marker, e.g. "Window".
     QMenu *topLevelMenu(const QString &title) const;

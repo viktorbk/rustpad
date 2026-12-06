@@ -59,4 +59,11 @@ QList<int> localeSortOrder(const QList<QByteArray> &keys, bool descending);
 // example "Windows", "Win32", "macOS" or "Linux x86_64". May be empty.
 QString platformName();
 
+// A text the browser keeps for this site between visits (its localStorage).
+// `storedText` gives a null string when nothing was ever stored under the
+// key, or when the browser gives the page no storage; `storeText` then
+// returns false, and what was to be kept lasts until the page is closed.
+QString storedText(const QString &key);
+bool storeText(const QString &key, const QString &text);
+
 } // namespace wasm_browser

@@ -6,6 +6,11 @@
 #include "EditorWidget.h"
 #include "generated/CommandIds.h"
 
+#ifdef Q_OS_WASM
+#include "WasmBrowser.h"
+#endif
+
+#include <QAction>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -15,10 +20,14 @@
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
+#include <QHeaderView>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QShortcut>
 #include <QSpinBox>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <cstdint>
@@ -52,6 +61,79 @@ std::string toString(const rust::Vec<std::uint8_t> &bytes)
     return std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size());
 }
 
+QString toQString(const rust::String &text)
+{
+    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+#ifdef Q_OS_WASM
+// Under this name the browser keeps the saved macros for the site.
+const char *const kStorageKey = "rustpad.macros";
+#endif
+
+// The Qt key for a Windows key code, as saved macros hold their shortcut.
+int qtKey(std::uint32_t key)
+{
+    if ((key >= '0' && key <= '9') || (key >= 'A' && key <= 'Z'))
+        return static_cast<int>(key); // the same numbers in both
+    if (key >= 0x70 && key <= 0x7B)
+        return Qt::Key_F1 + static_cast<int>(key - 0x70);
+    switch (key) {
+    case 0x08: return Qt::Key_Backspace;
+    case 0x09: return Qt::Key_Tab;
+    case 0x0D: return Qt::Key_Return;
+    case 0x1B: return Qt::Key_Escape;
+    case 0x20: return Qt::Key_Space;
+    case 0x21: return Qt::Key_PageUp;
+    case 0x22: return Qt::Key_PageDown;
+    case 0x23: return Qt::Key_End;
+    case 0x24: return Qt::Key_Home;
+    case 0x25: return Qt::Key_Left;
+    case 0x26: return Qt::Key_Up;
+    case 0x27: return Qt::Key_Right;
+    case 0x28: return Qt::Key_Down;
+    case 0x2D: return Qt::Key_Insert;
+    case 0x2E: return Qt::Key_Delete;
+    default: return 0;
+    }
+}
+
+QKeySequence keySequence(const editor_core::SavedMacro &saved)
+{
+    const int key = qtKey(saved.key);
+    if (key == 0)
+        return QKeySequence();
+    Qt::KeyboardModifiers modifiers;
+    modifiers.setFlag(Qt::ControlModifier, saved.ctrl);
+    modifiers.setFlag(Qt::AltModifier, saved.alt);
+    modifiers.setFlag(Qt::ShiftModifier, saved.shift);
+    return QKeySequence(QKeyCombination(modifiers, static_cast<Qt::Key>(key)));
+}
+
+QString shortcutText(const editor_core::SavedMacro &saved)
+{
+    return toQString(editor_core::shortcut_text(saved.ctrl, saved.alt, saved.shift, saved.key));
+}
+
+// A message or a question that does not block: Qt for WebAssembly cannot
+// wait in a nested event loop. `yes` runs if the question is answered Yes.
+void showBox(QWidget *parent, QMessageBox::Icon icon, const QString &title, const QString &text, std::function<void()> yes = {})
+{
+    const auto buttons = yes ? QMessageBox::Yes | QMessageBox::No : QMessageBox::StandardButtons(QMessageBox::Ok);
+    auto *box = new QMessageBox(icon, title, text, buttons, parent);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    if (yes) {
+        box->setDefaultButton(QMessageBox::Yes);
+        box->setEscapeButton(QMessageBox::No);
+    }
+    new DialogFocus(box);
+    QObject::connect(box, &QMessageBox::finished, parent, [yes = std::move(yes)](int button) {
+        if (yes && button == QMessageBox::Yes)
+            yes();
+    });
+    box->open();
+}
+
 } // namespace
 
 MacroController::MacroController(EditorWidget *editor, DocumentManager *documents, Commands *commands, QWidget *window,
@@ -79,6 +161,8 @@ MacroController::MacroController(EditorWidget *editor, DocumentManager *document
     });
 
     registerCommands();
+    loadSavedMacros();
+    rebuildMenu();
 
     // Notepad++'s key for starting and stopping a recording. It has no menu
     // entry of its own there either.
@@ -92,16 +176,19 @@ void MacroController::registerCommands()
 {
     m_commands->setHandler(cmd::IDM_MACRO_STARTRECORDINGMACRO, [this] { toggleRecording(); });
     m_commands->setHandler(cmd::IDM_MACRO_STOPRECORDINGMACRO, [this] { toggleRecording(); });
-    m_commands->setHandler(cmd::IDM_MACRO_PLAYBACKRECORDEDMACRO, [this] { run(1); });
+    m_commands->setHandler(cmd::IDM_MACRO_PLAYBACKRECORDEDMACRO, [this] { run(1, m_steps); });
+    m_commands->setHandler(cmd::IDM_MACRO_SAVECURRENTMACRO, [this] { saveCurrentMacro(); });
     m_commands->setHandler(cmd::IDM_MACRO_RUNMULTIMACRODLG, [this] { askHowOften(); });
 }
 
 void MacroController::refreshStates()
 {
-    const editor_core::MacroCommandStates states = editor_core::macro_command_states(m_recording, !m_steps.empty());
+    const editor_core::MacroCommandStates states =
+            editor_core::macro_command_states(m_recording, !m_steps.empty(), m_recordedIsSaved, !m_saved.empty());
     m_commands->setEnabled(cmd::IDM_MACRO_STARTRECORDINGMACRO, states.start);
     m_commands->setEnabled(cmd::IDM_MACRO_STOPRECORDINGMACRO, states.stop);
     m_commands->setEnabled(cmd::IDM_MACRO_PLAYBACKRECORDEDMACRO, states.playback);
+    m_commands->setEnabled(cmd::IDM_MACRO_SAVECURRENTMACRO, states.save);
     m_commands->setEnabled(cmd::IDM_MACRO_RUNMULTIMACRODLG, states.run_multiple);
 }
 
@@ -118,6 +205,7 @@ void MacroController::toggleRecording()
 void MacroController::startRecording()
 {
     m_steps.clear();
+    m_recordedIsSaved = false;
     m_recording = true;
     m_editor->send(SCI_STARTRECORD);
     m_editor->send(SCI_SETCURSOR, kRecordingCursor);
@@ -192,9 +280,9 @@ void MacroController::commandFinished(int)
         m_runningCommands.removeLast();
 }
 
-void MacroController::run(int times)
+void MacroController::run(int times, const rust::Vec<editor_core::MacroStep> &steps)
 {
-    if (m_recording || m_playing || m_steps.empty())
+    if (m_recording || m_playing || steps.empty())
         return;
     m_playing = true;
 
@@ -208,7 +296,7 @@ void MacroController::run(int times)
     QList<int> documentsInUndoAction;
     editor_core::RunUntilEof untilEndOfFile = editor_core::run_until_eof_start(lineCount(), caretLine());
     for (int runs = 1;; ++runs) {
-        playOnce(documentsInUndoAction);
+        playOnce(steps, documentsInUndoAction);
         const bool again = times >= 0 ? runs < times : editor_core::run_until_eof_again(untilEndOfFile, lineCount(), caretLine());
         if (!again)
             break;
@@ -220,9 +308,9 @@ void MacroController::run(int times)
     m_editor->setFocus();
 }
 
-void MacroController::playOnce(QList<int> &documentsInUndoAction)
+void MacroController::playOnce(const rust::Vec<editor_core::MacroStep> &steps, QList<int> &documentsInUndoAction)
 {
-    for (const editor_core::MacroStep &step : m_steps) {
+    for (const editor_core::MacroStep &step : steps) {
         const int document = m_documents->currentId();
         if (!documentsInUndoAction.contains(document)) {
             m_editor->send(SCI_BEGINUNDOACTION);
@@ -269,8 +357,13 @@ void MacroController::askHowOften()
     dialog->setMinimumWidth(340);
 
     auto *macroBox = new QGroupBox(tr("Macro to run"), dialog);
+    // The recorded macro, if there is one, then the saved ones; the item's
+    // data is the saved macro's place in the list.
     auto *macroChoice = new QComboBox(macroBox);
-    macroChoice->addItem(tr("Current recorded macro"));
+    if (!m_steps.empty())
+        macroChoice->addItem(tr("Current recorded macro"), -1);
+    for (std::size_t index = 0; index < m_saved.size(); ++index)
+        macroChoice->addItem(toQString(m_saved[index].name), static_cast<int>(index));
     auto *macroLayout = new QVBoxLayout(macroBox);
     macroLayout->addWidget(macroChoice);
 
@@ -306,13 +399,218 @@ void MacroController::askHowOften()
     layout->addWidget(buttons);
 
     new DialogFocus(dialog);
-    connect(dialog, &QDialog::finished, this, [this, times, untilEnd](int result) {
+    connect(dialog, &QDialog::finished, this, [this, macroChoice, times, untilEnd](int result) {
         m_editor->setFocus();
         if (result != QDialog::Accepted)
             return;
         m_times = times->value();
         m_untilEndOfFile = untilEnd->isChecked();
-        run(m_untilEndOfFile ? -1 : m_times);
+        const int saved = macroChoice->currentData().toInt();
+        const bool isSaved = saved >= 0 && static_cast<std::size_t>(saved) < m_saved.size();
+        run(m_untilEndOfFile ? -1 : m_times, isSaved ? m_saved[static_cast<std::size_t>(saved)].steps : m_steps);
     });
+    dialog->open();
+}
+
+// Saved macros ---------------------------------------------------------------
+
+void MacroController::loadSavedMacros()
+{
+#ifdef Q_OS_WASM
+    // Nothing stored yet is a first visit; an empty list that was stored is
+    // the user having deleted them all.
+    const QString stored = wasm_browser::storedText(QLatin1String(kStorageKey));
+    if (!stored.isNull()) {
+        const QByteArray utf8 = stored.toUtf8();
+        m_saved = editor_core::saved_macros_from_text(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        return;
+    }
+#endif
+    m_saved = editor_core::default_saved_macros();
+}
+
+void MacroController::savedMacrosChanged()
+{
+#ifdef Q_OS_WASM
+    const bool stored = wasm_browser::storeText(QLatin1String(kStorageKey), toQString(editor_core::saved_macros_to_text(m_saved)));
+    if (!stored && !m_storageWarned) {
+        m_storageWarned = true;
+        showBox(m_window, QMessageBox::Information, tr("Macro"),
+                tr("The browser gives this page no storage.\nSaved macros last until the page is closed."));
+    }
+#endif
+    rebuildMenu();
+    refreshStates();
+}
+
+// The saved macros follow the fixed entries of the Macro menu, with the entry
+// for changing and deleting them last, as in Notepad++.
+void MacroController::rebuildMenu()
+{
+    qDeleteAll(m_menuEntries);
+    m_menuEntries.clear();
+    QMenu *menu = m_commands->topLevelMenu(QStringLiteral("Macro"));
+    if (!menu || m_saved.empty())
+        return;
+
+    m_menuEntries.append(menu->addSeparator());
+    for (std::size_t index = 0; index < m_saved.size(); ++index) {
+        const editor_core::SavedMacro &saved = m_saved[index];
+        QString text = toQString(saved.name).replace(QLatin1Char('&'), QLatin1String("&&"));
+        if (const QString shortcut = shortcutText(saved); !shortcut.isEmpty())
+            text += QLatin1Char('\t') + shortcut;
+        QAction *entry = menu->addAction(text);
+        if (const QKeySequence keys = keySequence(saved); !keys.isEmpty()) {
+            entry->setShortcut(keys);
+            entry->setShortcutContext(Qt::WindowShortcut);
+        }
+        connect(entry, &QAction::triggered, this, [this, index] {
+            if (index < m_saved.size())
+                run(1, m_saved[index].steps);
+        });
+        m_menuEntries.append(entry);
+    }
+    m_menuEntries.append(menu->addSeparator());
+    QAction *manage = menu->addAction(tr("Modify Shortcut/Delete Macro..."));
+    connect(manage, &QAction::triggered, this, [this] { manageSavedMacros(); });
+    m_menuEntries.append(manage);
+}
+
+QString MacroController::shortcutProblem(const ShortcutDialog::Choice &choice, int ownIndex) const
+{
+    switch (editor_core::shortcut_problem(choice.ctrl, choice.alt, choice.shift, choice.key)) {
+    case editor_core::ShortcutProblem::NeedsCtrlOrAlt:
+        return tr("This key needs CTRL or ALT with it.");
+    case editor_core::ShortcutProblem::KeptByBrowser:
+        return tr("The browser keeps this key combination for itself.");
+    case editor_core::ShortcutProblem::UnknownKey:
+        return tr("This key cannot be used.");
+    default:
+        break;
+    }
+    // Two commands on one key would both stay silent.
+    const QString shortcut = toQString(editor_core::shortcut_text(choice.ctrl, choice.alt, choice.shift, choice.key));
+    if (shortcut.isEmpty())
+        return QString();
+    if (const QString command = m_commands->commandWithShortcut(shortcut); !command.isEmpty())
+        return tr("%1 is the shortcut of \"%2\" already.").arg(shortcut, command);
+    if (shortcut == QLatin1String("Ctrl+Shift+R"))
+        return tr("%1 starts and stops recording already.").arg(shortcut);
+    for (std::size_t index = 0; index < m_saved.size(); ++index) {
+        if (static_cast<int>(index) != ownIndex && shortcutText(m_saved[index]) == shortcut)
+            return tr("%1 is the shortcut of the macro \"%2\" already.").arg(shortcut, toQString(m_saved[index].name));
+    }
+    return QString();
+}
+
+// "Save Current Recorded Macro": asks for a name and a shortcut.
+void MacroController::saveCurrentMacro()
+{
+    if (m_recording || m_playing || m_steps.empty() || m_recordedIsSaved)
+        return;
+    auto *dialog = new ShortcutDialog({}, [this](const ShortcutDialog::Choice &choice) { return shortcutProblem(choice, -1); }, m_window);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::finished, this, [this, dialog](int result) {
+        m_editor->setFocus();
+        if (result != QDialog::Accepted)
+            return;
+        const ShortcutDialog::Choice choice = dialog->choice();
+        const QByteArray name = choice.name.toUtf8();
+        m_saved.push_back(editor_core::saved_macro(rust::Str(name.constData(), static_cast<std::size_t>(name.size())),
+                                                   choice.ctrl, choice.alt, choice.shift, choice.key, m_steps));
+        m_recordedIsSaved = true;
+        savedMacrosChanged();
+    });
+    dialog->open();
+}
+
+// "Modify Shortcut/Delete Macro...": Notepad++ opens its Shortcut Mapper on
+// the macros here. This is the part of it that deals with macros.
+void MacroController::manageSavedMacros()
+{
+    auto *dialog = new QDialog(m_window);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Modify Shortcut/Delete Macro"));
+    dialog->setMinimumWidth(480);
+
+    // Two columns, as the Shortcut Mapper has them.
+    auto *list = new QTreeWidget(dialog);
+    list->setHeaderLabels({tr("Name"), tr("Shortcut")});
+    list->setRootIsDecorated(false);
+    list->setUniformRowHeights(true);
+    list->setAllColumnsShowFocus(true);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // The shortcut column is as wide as its longest shortcut; the name gets the rest.
+    list->header()->setSectionsMovable(false);
+    list->header()->setStretchLastSection(false);
+    list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    auto *modify = new QPushButton(tr("Modify"), dialog);
+    auto *remove = new QPushButton(tr("Delete"), dialog);
+    auto *close = new QPushButton(tr("Close"), dialog);
+    close->setDefault(true);
+
+    const auto fill = [this, list, modify, remove](int selected) {
+        list->clear();
+        for (const editor_core::SavedMacro &saved : m_saved)
+            new QTreeWidgetItem(list, {toQString(saved.name), shortcutText(saved)});
+        const int count = list->topLevelItemCount();
+        if (count > 0)
+            list->setCurrentItem(list->topLevelItem(qMin(selected, count - 1)));
+        modify->setEnabled(count > 0);
+        remove->setEnabled(count > 0);
+    };
+    fill(0);
+    const auto selectedRow = [list] { return list->indexOfTopLevelItem(list->currentItem()); };
+
+    connect(modify, &QPushButton::clicked, dialog, [this, dialog, selectedRow, fill] {
+        const int row = selectedRow();
+        if (row < 0 || static_cast<std::size_t>(row) >= m_saved.size())
+            return;
+        const editor_core::SavedMacro &saved = m_saved[static_cast<std::size_t>(row)];
+        const ShortcutDialog::Choice current{toQString(saved.name), saved.ctrl, saved.alt, saved.shift, saved.key};
+        auto *shortcut = new ShortcutDialog(
+                current, [this, row](const ShortcutDialog::Choice &choice) { return shortcutProblem(choice, row); }, dialog);
+        shortcut->setAttribute(Qt::WA_DeleteOnClose);
+        connect(shortcut, &QDialog::finished, dialog, [this, shortcut, row, fill](int result) {
+            if (result != QDialog::Accepted || static_cast<std::size_t>(row) >= m_saved.size())
+                return;
+            const ShortcutDialog::Choice choice = shortcut->choice();
+            editor_core::SavedMacro &changed = m_saved[static_cast<std::size_t>(row)];
+            changed.name = rust::String(choice.name.toStdString());
+            changed.ctrl = choice.ctrl;
+            changed.alt = choice.alt;
+            changed.shift = choice.shift;
+            changed.key = choice.key;
+            savedMacrosChanged();
+            fill(row);
+        });
+        shortcut->open();
+    });
+    connect(remove, &QPushButton::clicked, dialog, [this, dialog, selectedRow, fill] {
+        const int row = selectedRow();
+        if (row < 0 || static_cast<std::size_t>(row) >= m_saved.size())
+            return;
+        showBox(dialog, QMessageBox::Question, tr("Are you sure?"), tr("Are you sure you want to delete this shortcut?"),
+                [this, row, fill] {
+                    editor_core::saved_macros_remove(m_saved, static_cast<std::size_t>(row));
+                    savedMacrosChanged();
+                    fill(row);
+                });
+    });
+    // A double click on a macro is Modify, as in the Shortcut Mapper.
+    connect(list, &QTreeWidget::itemDoubleClicked, modify, [modify] { modify->click(); });
+    connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+    connect(dialog, &QDialog::finished, this, [this] { m_editor->setFocus(); });
+
+    auto *buttons = new QVBoxLayout;
+    buttons->addWidget(modify);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    buttons->addWidget(close);
+    auto *layout = new QHBoxLayout(dialog);
+    layout->addWidget(list, 1);
+    layout->addLayout(buttons);
+
     dialog->open();
 }

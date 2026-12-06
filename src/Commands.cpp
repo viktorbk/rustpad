@@ -155,6 +155,18 @@ bool Commands::ownsShortcut(const QKeySequence &keys) const
     return m_ownedShortcuts.contains(keys);
 }
 
+QString Commands::commandWithShortcut(const QString &shortcut) const
+{
+    if (shortcut.isEmpty())
+        return QString();
+    for (const QAction *action : m_actions) {
+        const QString text = action->text();
+        if (text.section(QLatin1Char('\t'), 1).compare(shortcut, Qt::CaseInsensitive) == 0)
+            return text.section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&'));
+    }
+    return QString();
+}
+
 QAction *Commands::action(int id) const
 {
     return m_actions.value(id);

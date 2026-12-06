@@ -39,8 +39,9 @@ Menu bar, toolbar and tabs laid out like Notepad++'s:
   Copy to Clipboard, Indent, Convert Case to, Line Operations,
   Comment/Uncomment, EOL Conversion and Blank Operations; View >
   Zoom, Word wrap, Show All Characters, Show Indent Guide, Next/Previous Tab;
-  the Language menu; Macro > Start Recording, Stop Recording, Playback and Run
-  a Macro Multiple Times; the Window document list; ? > About. Where
+  the Language menu; Macro > Start Recording, Stop Recording, Playback, Save
+  Current Recorded Macro, Run a Macro Multiple Times, the saved macros and
+  Modify Shortcut/Delete Macro; the Window document list; ? > About. Where
   Notepad++ has ? > Debug Info, the menu shows the app's version (see
   [Publishing](#publishing)).
 - Each tab is a Scintilla document shown in the one editor widget
@@ -73,7 +74,7 @@ Edit commands (`EditCommands`, `text_ops.rs`):
 - Blank Operations work on the whole document, or on the lines of the
   selection. The tab width is the editor's (4).
 
-Macros (`MacroController`, `macros.rs`):
+Macros (`MacroController`, `macros.rs`, `saved_macros.rs`):
 
 - Scintilla records the editor actions: between Start and Stop Recording it
   reports every action that can be replayed (typed text, caret moves,
@@ -100,8 +101,26 @@ Macros (`MacroController`, `macros.rs`):
   word, paste it there" pastes what each run copies.
 - Ctrl+Shift+R starts and stops a recording, as in Notepad++, and Ctrl+Shift+P
   plays back; both are kept from the browser (reload, print).
-- Not built yet: Save Current Recorded Macro, which needs storage that lasts
-  between visits, and search steps in macros, which need Search.
+- Save Current Recorded Macro gives the macro a name and, if wanted, a
+  shortcut, and lists it at the end of the Macro menu. The shortcut is chosen
+  with tick boxes and a list of keys, as in Notepad++ (`ShortcutDialog`). One
+  that cannot work is refused with the reason: a key without Ctrl or Alt, a
+  combination the browser keeps for its own tabs and windows (Ctrl+N, Ctrl+T,
+  Ctrl+W and the like), or one a menu command or another macro has already.
+- Saved macros are kept by the browser for the site (`localStorage`, under
+  `rustpad.macros`), so they are there on the next visit in the same browser.
+  They are stored as plain text, one line per macro and one per step
+  (`saved_macros_to_text`). When read back, only steps a recording can
+  produce are accepted, and a macro with anything else in it is left out:
+  a step is a message to the editing component, and stored text can be
+  changed from outside the app. Without storage (some private windows) saved
+  macros last until the page is closed, and the app says so once.
+- A first visit starts with the macro Notepad++ comes with, Trim Trailing
+  Space and Save (Alt+Shift+S). Modify Shortcut/Delete Macro renames a macro,
+  changes its shortcut or deletes it; Notepad++ opens its Shortcut Mapper
+  there, of which this is the part for macros.
+- Run a Macro Multiple Times offers the recorded macro and the saved ones.
+- Not built yet: search steps in macros, which need Search.
 
 Files (`FileController`, `WasmFiles`):
 

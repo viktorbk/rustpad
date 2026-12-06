@@ -13,7 +13,7 @@ use crate::menu_data::id;
 
 /// Messages the editing component reports that Notepad++'s list does not
 /// have yet. Their parameters are numbers.
-const NEWER_PLAIN_MESSAGES: &[u32] = &[sci::CUTALLOWLINE, sci::LINEINDENT, sci::LINEDEDENT, sci::LINEREVERSE];
+pub const NEWER_PLAIN_MESSAGES: &[u32] = &[sci::CUTALLOWLINE, sci::LINEINDENT, sci::LINEDEDENT, sci::LINEREVERSE];
 
 /// Messages that put text on the clipboard.
 const COPYING_MESSAGES: &[u32] =
@@ -104,10 +104,19 @@ pub fn macro_record_command(steps: &mut Vec<MacroStep>, command: u32) -> bool {
     recorded
 }
 
-/// Which of the Macro menu's commands are available.
-pub fn macro_command_states(recording: bool, has_macro: bool) -> MacroCommandStates {
+/// Which of the Macro menu's commands are available. `saved` says that the
+/// recorded macro has been saved already, which Notepad++ lets happen once;
+/// `has_saved_macros` that there are saved macros, which can be run many
+/// times too.
+pub fn macro_command_states(recording: bool, has_macro: bool, saved: bool, has_saved_macros: bool) -> MacroCommandStates {
     let can_play = has_macro && !recording;
-    MacroCommandStates { start: !recording, stop: recording, playback: can_play, run_multiple: can_play }
+    MacroCommandStates {
+        start: !recording,
+        stop: recording,
+        playback: can_play,
+        save: can_play && !saved,
+        run_multiple: !recording && (has_macro || has_saved_macros),
+    }
 }
 
 /// Pasted text is kept with line feeds and gets the line endings of the
@@ -309,12 +318,14 @@ mod tests {
 
     #[test]
     fn command_states() {
-        let idle = macro_command_states(false, false);
-        assert_eq!((idle.start, idle.stop, idle.playback, idle.run_multiple), (true, false, false, false));
-        let recording = macro_command_states(true, true);
-        assert_eq!((recording.start, recording.stop, recording.playback, recording.run_multiple), (false, true, false, false));
-        let recorded = macro_command_states(false, true);
-        assert_eq!((recorded.start, recorded.stop, recorded.playback, recorded.run_multiple), (true, false, true, true));
+        let all = |states: MacroCommandStates| (states.start, states.stop, states.playback, states.save, states.run_multiple);
+        assert_eq!(all(macro_command_states(false, false, false, false)), (true, false, false, false, false));
+        assert_eq!(all(macro_command_states(true, true, false, true)), (false, true, false, false, false));
+        assert_eq!(all(macro_command_states(false, true, false, false)), (true, false, true, true, true));
+        // Saved once, the recorded macro cannot be saved again.
+        assert_eq!(all(macro_command_states(false, true, true, true)), (true, false, true, false, true));
+        // Nothing recorded, but saved macros to run.
+        assert_eq!(all(macro_command_states(false, false, false, true)), (true, false, false, false, true));
     }
 
     /// Runs a pretend macro until the rule says stop: `run` gets the line count

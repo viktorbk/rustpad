@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShortcutDialog.h"
 #include "editor_core/src/lib.rs.h"
 
 #include <Scintilla.h>
@@ -12,6 +13,7 @@
 class Commands;
 class DocumentManager;
 class EditorWidget;
+class QAction;
 class QWidget;
 
 // The Macro menu: recording what the user does in the editor and playing it
@@ -25,6 +27,9 @@ class QWidget;
 // Only what the user does is recorded: key presses and typed text reaching
 // the editor, and commands. What the app itself sends to the editor at other
 // times (loading a file, showing another tab) is not.
+//
+// A recorded macro can be saved under a name, with a shortcut. Saved macros
+// are listed in the Macro menu and kept in the browser between visits.
 class MacroController : public QObject
 {
     Q_OBJECT
@@ -51,12 +56,22 @@ private:
     void commandStarting(int id);
     void commandFinished(int id);
 
-    // Plays the macro `times` times, or until the end of the file if `times`
+    // Plays `steps` `times` times, or until the end of the file if `times`
     // is negative, as one step for Undo.
-    void run(int times);
-    void playOnce(QList<int> &documentsInUndoAction);
+    void run(int times, const rust::Vec<editor_core::MacroStep> &steps);
+    void playOnce(const rust::Vec<editor_core::MacroStep> &steps, QList<int> &documentsInUndoAction);
     void play(const editor_core::MacroStep &step);
     void askHowOften();
+
+    void loadSavedMacros();
+    // Stores the saved macros and brings the menu in line with them.
+    void savedMacrosChanged();
+    void rebuildMenu();
+    void saveCurrentMacro();
+    void manageSavedMacros();
+    // What is wrong with a name and shortcut for a saved macro, in words;
+    // `ownIndex` is the macro they are for, or -1 for a new one.
+    QString shortcutProblem(const ShortcutDialog::Choice &choice, int ownIndex) const;
 
     EditorWidget *m_editor;
     DocumentManager *m_documents;
@@ -75,4 +90,12 @@ private:
     // What the "Run a Macro Multiple Times" dialog was last set to.
     int m_times = 1;
     bool m_untilEndOfFile = false;
+
+    rust::Vec<editor_core::SavedMacro> m_saved;
+    // The recorded macro has been saved; Notepad++ offers that once.
+    bool m_recordedIsSaved = false;
+    // The user has been told that the browser keeps nothing.
+    bool m_storageWarned = false;
+    // What this class has added to the Macro menu.
+    QList<QAction *> m_menuEntries;
 };
